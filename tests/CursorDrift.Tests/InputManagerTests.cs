@@ -14,7 +14,8 @@ internal static class InputManagerTests
     private enum Scenario
     {
         ShortcutConflict, RawFailure, MouseHookFailure, ReleaseFailure, OutputFailure,
-        F12, Backup, PauseResume, RelativeInput, StalledPump
+        F12, Backup, PauseResume, RelativeInput, StalledPump,
+        WindowPinballToggle, GravityWellToggle
     }
 
     public static void Run()
@@ -79,7 +80,7 @@ internal static class InputManagerTests
             if (kind == WH_MOUSE_LL && scenario == Scenario.MouseHookFailure) return 0;
             if (kind == WH_MOUSE_LL && !_hooks.ContainsKey(WH_KEYBOARD_LL))
                 throw new InvalidOperationException("Missing emergency hook before activation");
-            if (_target == 0 || _shortcuts.Count != 5 || !_hooks.TryAdd(kind, callback))
+            if (_target == 0 || _shortcuts.Count != 7 || !_hooks.TryAdd(kind, callback))
                 throw new InvalidOperationException("Unsafe activation order or duplicate hook");
             _installed++;
             return kind;
@@ -113,6 +114,14 @@ internal static class InputManagerTests
                         PostShortcut('0');
                         break;
                     case Scenario.StalledPump: _released.Wait(TimeSpan.FromSeconds(3)); break;
+                    case Scenario.WindowPinballToggle:
+                        PostShortcut('W');
+                        PostShortcut(VK_ESCAPE);
+                        break;
+                    case Scenario.GravityWellToggle:
+                        PostShortcut('G');
+                        PostShortcut(VK_ESCAPE);
+                        break;
                     default: PostMessage(_target, WM_INPUT, 1, 0); break;
                 }
             }
@@ -166,6 +175,8 @@ internal static class InputManagerTests
                 Scenario.RelativeInput => _blockedMove && _last.X > -100 && _last.Y == 300,
                 Scenario.OutputFailure => _writes == 1,
                 Scenario.StalledPump => _droppedMouse,
+                Scenario.WindowPinballToggle => _droppedMouse && _writes == 0,
+                Scenario.GravityWellToggle => _droppedMouse && _writes == 0,
                 _ => false
             }, $"{scenario}: expected safety or movement behavior");
         }

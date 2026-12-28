@@ -1,0 +1,368 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Threading;
+using CursorDrift.Core;
+using CursorDrift.Physics;
+
+namespace CursorDrift.UI;
+
+// Minimal dark-themed quick settings panel built in pure WPF code-behind.
+// Closing hides the window instead of exiting so global shortcuts stay active.
+internal sealed class SettingsWindow : Window
+{
+    private readonly InputManager _input;
+    private readonly Dictionary<PresetKind, Button> _presetButtons = new();
+    private readonly Slider _frictionSlider;
+    private readonly Slider _elasticitySlider;
+    private readonly Slider _stiffnessSlider;
+    private readonly TextBlock _frictionValue;
+    private readonly TextBlock _elasticityValue;
+    private readonly TextBlock _stiffnessValue;
+    private readonly CheckBox _pinballCheck;
+    private readonly CheckBox _muteCheck;
+    private readonly CheckBox _pauseCheck;
+    private readonly TextBlock _wellStatus;
+    private readonly DispatcherTimer _syncTimer;
+    private PhysicsSettings _lastSyncedTarget;
+    private bool _syncing;
+    private bool _allowClose;
+
+    internal SettingsWindow(InputManager input)
+    {
+        _input = input;
+
+        var bg = BrushOf(0x111520);
+        var card = BrushOf(0x192030);
+        var border = BrushOf(0x2d374e);
+        var fg = BrushOf(0xe8eefc);
+        var muted = BrushOf(0x94a3bf);
+        var accent = BrushOf(0x41e7ff);
+        var dangerBg = BrushOf(0x3a1d24);
+        var dangerFg = BrushOf(0xff8e9e);
+
+        Title = "CursorDrift v0.3.0";
+        Width = 372;
+        Height = 510;
+        ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = bg;
+        Foreground = fg;
+        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+
+        var root = new StackPanel { Margin = new Thickness(18) };
+
+        // Header
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var titleStack = new StackPanel();
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = "CursorDrift",
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fg
+        });
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = "v0.3.0 · 物理光标控制",
+            FontSize = 11.5,
+            Foreground = muted,
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+        DockPanel.SetDock(titleStack, Dock.Left);
+        header.Children.Add(titleStack);
+
+        var brakePill = new Border
+        {
+            Background = dangerBg,
+            BorderBrush = BrushOf(0x6e2b38),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(9, 4, 9, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = "F12 / Ctrl+Alt+Esc 退出",
+                FontSize = 10.5,
+                Foreground = dangerFg,
+                FontWeight = FontWeights.SemiBold
+            }
+        };
+        DockPanel.SetDock(brakePill, Dock.Right);
+        header.Children.Add(brakePill);
+        root.Children.Add(header);
+
+        // Presets card
+        var presetPanel = new StackPanel();
+        presetPanel.Children.Add(SectionLabel("手感预设 Presets", muted));
+        var presetGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 6, 0, 0) };
+        foreach (var preset in PhysicsPreset.All)
+        {
+            var p = preset;
+            var btn = new Button
+            {
+                Margin = new Thickness(preset.Kind == PresetKind.IceRink ? 0 : 4, 0, preset.Kind == PresetKind.ZeroG ? 0 : 4, 0),
+                Padding = new Thickness(6, 8, 6, 8),
+                Background = BrushOf(0x212a3e),
+                Foreground = fg,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1.2),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Content = new StackPanel
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock { Text = preset.Name, FontWeight = FontWeights.SemiBold, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock { Text = preset.LabelZh, FontSize = 10, Foreground = muted, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) }
+                    }
+                }
+            };
+            btn.Click += (_, _) =>
+            {
+                _input.PostApplyPreset(p.Kind);
+                _lastSyncedTarget = p.Settings;
+                ApplySliders(p.Settings);
+                HighlightPreset(p.Kind);
+            };
+            _presetButtons[p.Kind] = btn;
+            presetGrid.Children.Add(btn);
+        }
+        presetPanel.Children.Add(presetGrid);
+        root.Children.Add(Card(presetPanel, card, border));
+
+        // Parameters card
+        var paramPanel = new StackPanel();
+        paramPanel.Children.Add(SectionLabel("物理参数 Physics", muted));
+        (_frictionSlider, _frictionValue) = AddSlider(paramPanel, "摩擦 Friction (1/s)", 0, 10, 0.05, muted, fg, accent);
+        (_elasticitySlider, _elasticityValue) = AddSlider(paramPanel, "弹性 Elasticity", 0, 1, 0.01, muted, fg, accent);
+        (_stiffnessSlider, _stiffnessValue) = AddSlider(paramPanel, "弹簧刚度 Stiffness", 40, 1200, 5, muted, fg, accent);
+        root.Children.Add(Card(paramPanel, card, border));
+
+        // Toggles card
+        var togglePanel = new StackPanel();
+        togglePanel.Children.Add(SectionLabel("开关 Options", muted));
+        _pinballCheck = MakeCheck("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", fg);
+        _muteCheck = MakeCheck("静音 Mute Sound", fg);
+        _pauseCheck = MakeCheck("暂停物理 Pause Physics (Ctrl+Alt+0)", fg);
+
+        _pinballCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleWindowPinball(); };
+        _muteCheck.Click += (_, _) => { if (!_syncing) _input.ToggleMute(); };
+        _pauseCheck.Click += (_, _) => { if (!_syncing) _input.PostTogglePause(); };
+
+        togglePanel.Children.Add(_pinballCheck);
+        togglePanel.Children.Add(_muteCheck);
+        togglePanel.Children.Add(_pauseCheck);
+        root.Children.Add(Card(togglePanel, card, border));
+
+        // Gravity wells card
+        var wellPanel = new DockPanel();
+        var wellText = new StackPanel();
+        wellText.Children.Add(SectionLabel("微型黑洞 Gravity Wells", muted));
+        _wellStatus = new TextBlock
+        {
+            Text = "当前黑洞: 0 / 3 (Ctrl+Alt+G)",
+            FontSize = 12,
+            Foreground = fg,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        wellText.Children.Add(_wellStatus);
+        DockPanel.SetDock(wellText, Dock.Left);
+        wellPanel.Children.Add(wellText);
+
+        var clearBtn = new Button
+        {
+            Content = "清除全部",
+            Padding = new Thickness(12, 6, 12, 6),
+            Background = BrushOf(0x28213e),
+            Foreground = fg,
+            BorderBrush = BrushOf(0x5a4590),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        clearBtn.Click += (_, _) => _input.PostClearGravityWells();
+        DockPanel.SetDock(clearBtn, Dock.Right);
+        wellPanel.Children.Add(clearBtn);
+        root.Children.Add(Card(wellPanel, card, border));
+
+        Content = root;
+
+        _frictionSlider.ValueChanged += OnSliderChanged;
+        _elasticitySlider.ValueChanged += OnSliderChanged;
+        _stiffnessSlider.ValueChanged += OnSliderChanged;
+
+        _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _syncTimer.Tick += (_, _) => SyncFromState();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                SyncFromState(includeSliders: true);
+                _syncTimer.Start();
+            }
+            else
+            {
+                _syncTimer.Stop();
+            }
+        };
+
+        Closing += (_, e) =>
+        {
+            if (_allowClose) return;
+            e.Cancel = true;
+            Hide();
+        };
+    }
+
+    internal void AllowClose() => _allowClose = true;
+
+    private void OnSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateSliderLabels();
+        if (_syncing) return;
+        HighlightPreset(null);
+        var updated = new PhysicsSettings(
+            (float)_frictionSlider.Value,
+            (float)_elasticitySlider.Value,
+            (float)_stiffnessSlider.Value);
+        _lastSyncedTarget = updated;
+        _input.PostSetSettings(updated);
+    }
+
+    private void SyncFromState(bool includeSliders = false)
+    {
+        var snap = _input.Snapshot();
+        bool dragging = _frictionSlider.IsMouseCaptureWithin ||
+            _elasticitySlider.IsMouseCaptureWithin ||
+            _stiffnessSlider.IsMouseCaptureWithin;
+        bool targetChanged = !_lastSyncedTarget.NearlyEquals(snap.TargetSettings);
+        _syncing = true;
+        try
+        {
+            HighlightPreset(snap.ActivePreset);
+            _pinballCheck.IsChecked = snap.WindowPinball;
+            _muteCheck.IsChecked = snap.AudioMuted;
+            _pauseCheck.IsChecked = !snap.Active;
+            _wellStatus.Text = $"当前黑洞: {snap.WellCount} / {GravityWellField.MaxWells} (Ctrl+Alt+G)";
+            if (includeSliders || (targetChanged && !dragging))
+            {
+                ApplySliders(snap.TargetSettings);
+                _lastSyncedTarget = snap.TargetSettings;
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void ApplySliders(PhysicsSettings settings)
+    {
+        bool prev = _syncing;
+        _syncing = true;
+        try
+        {
+            _frictionSlider.Value = settings.Friction;
+            _elasticitySlider.Value = settings.Elasticity;
+            _stiffnessSlider.Value = settings.Stiffness;
+            UpdateSliderLabels();
+        }
+        finally
+        {
+            _syncing = prev;
+        }
+    }
+
+    private void UpdateSliderLabels()
+    {
+        _frictionValue.Text = _frictionSlider.Value.ToString("F2", CultureInfo.InvariantCulture);
+        _elasticityValue.Text = _elasticitySlider.Value.ToString("F2", CultureInfo.InvariantCulture);
+        _stiffnessValue.Text = _stiffnessSlider.Value.ToString("F0", CultureInfo.InvariantCulture);
+    }
+
+    private void HighlightPreset(PresetKind? active)
+    {
+        foreach (var (kind, button) in _presetButtons)
+        {
+            bool selected = active == kind;
+            button.BorderBrush = BrushOf(selected ? 0x41e7ff : 0x2d374e);
+            button.Background = BrushOf(selected ? 0x1b3446 : 0x212a3e);
+        }
+    }
+
+    private static Border Card(UIElement child, SolidColorBrush bg, SolidColorBrush border) => new()
+    {
+        Background = bg,
+        BorderBrush = border,
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(12),
+        Margin = new Thickness(0, 0, 0, 10),
+        Child = child
+    };
+
+    private static TextBlock SectionLabel(string text, SolidColorBrush color) => new()
+    {
+        Text = text,
+        FontSize = 11.5,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = color
+    };
+
+    private static CheckBox MakeCheck(string text, SolidColorBrush fg) => new()
+    {
+        Content = text,
+        Foreground = fg,
+        FontSize = 12,
+        Margin = new Thickness(0, 7, 0, 0)
+    };
+
+    private static (Slider, TextBlock) AddSlider(
+        StackPanel parent,
+        string label,
+        double min,
+        double max,
+        double step,
+        SolidColorBrush muted,
+        SolidColorBrush fg,
+        SolidColorBrush accent)
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 9, 0, 2) };
+        var title = new TextBlock { Text = label, FontSize = 11.5, Foreground = fg };
+        var value = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = accent,
+            FontFamily = new FontFamily("Consolas"),
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        DockPanel.SetDock(title, Dock.Left);
+        DockPanel.SetDock(value, Dock.Right);
+        row.Children.Add(title);
+        row.Children.Add(value);
+        parent.Children.Add(row);
+
+        var slider = new Slider
+        {
+            Minimum = min,
+            Maximum = max,
+            SmallChange = step,
+            LargeChange = step * 5,
+            TickFrequency = step,
+            IsSnapToTickEnabled = false,
+            Margin = new Thickness(0, 0, 0, 2)
+        };
+        parent.Children.Add(slider);
+        return (slider, value);
+    }
+
+    private static SolidColorBrush BrushOf(int rgb)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+        brush.Freeze();
+        return brush;
+    }
+}

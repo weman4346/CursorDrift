@@ -1,6 +1,8 @@
 using System.Windows;
+using CursorDrift.Audio;
 using CursorDrift.Core;
 using CursorDrift.Overlay;
+using CursorDrift.UI;
 
 namespace CursorDrift;
 
@@ -13,13 +15,17 @@ internal static class Program
         if (args.Length != 0)
             return args is ["--check"] ? CheckDesktop() : 2;
 
-        var input = new InputManager(new Win32Input());
+        using var windows = new WindowColliderSource();
+        using var audio = new ImpactAudioPlayer();
+        var input = new InputManager(new Win32Input(), windows, audio);
         AppDomain.CurrentDomain.UnhandledException += (_, _) => input.Stop();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => input.Stop();
         try
         {
-            using var overlay = new OverlayHost(() => input.Trace, input.Fail);
+            using var overlay = new OverlayHost(() => input.Trace, input.Fail, () => input.Wells);
             overlay.Start();
+            using var tray = new TrayHost(input);
+            tray.Start();
             input.Run();
             return 0;
         }

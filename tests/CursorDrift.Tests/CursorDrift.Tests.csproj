@@ -1,4 +1,5 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -10,4 +11,9 @@
   <ItemGroup>
     <ProjectReference Include="../../src/CursorDrift/CursorDrift.csproj" />
   </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <Target Name="VSTest">
+    <CallTarget Condition="'$(VSTestNoBuild)' != 'true'" Targets="Build" />
+    <Exec Command="&quot;$(TargetDir)$(AssemblyName).exe&quot;" StandardOutputImportance="High" />
+  </Target>
 </Project>

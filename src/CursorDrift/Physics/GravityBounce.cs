@@ -21,34 +21,50 @@ internal sealed class GravityBounce : IPhysicsMode
     }
 
     public void Step(Vector2 input, float dt, PhysicsSettings settings, MonitorBounds bounds,
-        Action<WallImpact>? onImpact = null)
+        Action<WallImpact>? onImpact = null,
+        ReadOnlySpan<WindowRect> obstacles = default,
+        ReadOnlySpan<GravityWell> wells = default)
     {
         float drag = MathF.Max(0f, settings.Friction);
         Vector2 velocity = Velocity + input * ThrowPerCount;
         velocity.X *= MathF.Exp(-0.55f * drag * dt);
         velocity.Y *= MathF.Exp(-0.13f * drag * dt);
 
-        // A resting ball stays put until a throw or a move past a ledge.
-        if (velocity.Y != 0f || bounds.Clamp(Position + Vector2.UnitY * FloorProbe) != Position)
+        Vector2 wellAccel = wells.IsEmpty ? Vector2.Zero : GravityWellField.ComputeAcceleration(Position, wells);
+        if (wellAccel != Vector2.Zero)
+            velocity += wellAccel * dt;
+
+        // A resting ball stays put until a throw, a gravity well pull, or a move past a ledge.
+        if (velocity.Y != 0f || !WindowCollider.HasFloorSupport(bounds, obstacles, Position, FloorProbe))
             velocity.Y += Gravity * dt;
 
         velocity = Motion.LimitSpeed(velocity);
         float incomingY = velocity.Y;
-        Position = bounds.Move(Position, velocity * dt, ref velocity, settings.Elasticity, onImpact);
+        Position = obstacles.IsEmpty
+            ? bounds.Move(Position, velocity * dt, ref velocity, settings.Elasticity, onImpact)
+            : WindowCollider.Move(bounds, obstacles, Position, velocity * dt, ref velocity, settings.Elasticity, onImpact);
 
         // Cancel tiny rebounds and close any gap left by the reflected part of the step.
-        if (incomingY > 0f && incomingY < 40f + Gravity * dt && velocity.Y <= 0f)
+        if (wellAccel.Y >= -100f && incomingY > 0f && incomingY < 40f + Gravity * dt && velocity.Y <= 0f)
         {
-            Vector2 below = Position + Vector2.UnitY * (incomingY * dt + FloorProbe);
-            Vector2 floor = bounds.Clamp(below);
-            if (floor.X == Position.X && floor.Y < below.Y)
+            if (obstacles.IsEmpty)
             {
-                Position = floor;
+                Vector2 below = Position + Vector2.UnitY * (incomingY * dt + FloorProbe);
+                Vector2 floor = bounds.Clamp(below);
+                if (floor.X == Position.X && floor.Y < below.Y)
+                {
+                    Position = floor;
+                    velocity.Y = 0f;
+                }
+            }
+            else if (WindowCollider.TryGetFloorY(bounds, obstacles, Position, incomingY * dt + FloorProbe, out float floorY))
+            {
+                Position = new Vector2(Position.X, floorY);
                 velocity.Y = 0f;
             }
         }
 
-        if (MathF.Abs(velocity.X) < 0.1f)
+        if (MathF.Abs(velocity.X) < 0.1f && MathF.Abs(wellAccel.X) < 1f)
             velocity.X = 0f;
 
         Velocity = velocity;

@@ -20,7 +20,9 @@ internal sealed class SpringCursor : IPhysicsMode
     }
 
     public void Step(Vector2 input, float dt, PhysicsSettings settings, MonitorBounds bounds,
-        Action<WallImpact>? onImpact = null)
+        Action<WallImpact>? onImpact = null,
+        ReadOnlySpan<WindowRect> obstacles = default,
+        ReadOnlySpan<GravityWell> wells = default)
     {
         // Slide the hand along walls without letting one large packet skip a gap.
         Vector2 hand = input;
@@ -29,12 +31,17 @@ internal sealed class SpringCursor : IPhysicsMode
         // Keep the damping ratio constant when the spring is tuned live.
         float damping = 2f * DampingRatio * MathF.Sqrt(stiffness);
         Vector2 acceleration = (_anchor - Position) * stiffness - Velocity * damping;
+        Vector2 wellAccel = wells.IsEmpty ? Vector2.Zero : GravityWellField.ComputeAcceleration(Position, wells);
+        acceleration += wellAccel;
         Vector2 velocity = Motion.LimitSpeed(Velocity + acceleration * dt);
-        Position = bounds.Move(Position, velocity * dt, ref velocity, settings.Elasticity, onImpact);
+        Position = obstacles.IsEmpty
+            ? bounds.Move(Position, velocity * dt, ref velocity, settings.Elasticity, onImpact)
+            : WindowCollider.Move(bounds, obstacles, Position, velocity * dt, ref velocity, settings.Elasticity, onImpact);
         Velocity = velocity;
 
         // Single-precision positions can otherwise creep forever at sub-pixel offsets.
-        if (Vector2.DistanceSquared(Position, _anchor) < 0.001f && velocity.LengthSquared() < 0.25f)
+        if (wellAccel.LengthSquared() < 1f &&
+            Vector2.DistanceSquared(Position, _anchor) < 0.001f && velocity.LengthSquared() < 0.25f)
         {
             Position = _anchor;
             Velocity = Vector2.Zero;

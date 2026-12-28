@@ -1,17 +1,38 @@
+using System.Collections.Concurrent;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using CursorDrift.Audio;
 using CursorDrift.Physics;
 using static CursorDrift.Core.NativeMethods;
 
 namespace CursorDrift.Core;
 
+internal readonly record struct AppStatusSnapshot(
+    bool Active,
+    ModeKind Kind,
+    PresetKind? ActivePreset,
+    bool WindowPinball,
+    int WellCount,
+    bool AudioMuted,
+    PhysicsSettings CurrentSettings,
+    PhysicsSettings TargetSettings);
+
 internal sealed class InputManager
 {
-    private const int FrameMessage = 0x8001, StopMessage = 0x8002;
-    private const int BrakeId = 1, ToggleId = 2, IceId = 3, SpringId = 4, GravityId = 5;
+    private const int FrameMessage = 0x8001, StopMessage = 0x8002, CommandMessage = 0x8003;
+    private const int BrakeId = 1, ToggleId = 2, IceId = 3, SpringId = 4, GravityId = 5,
+        WindowPinballId = 6, GravityWellId = 7;
     private const int StallLimitMs = 750;
     private static readonly (int Id, int Key)[] Shortcuts =
-        [(BrakeId, VK_ESCAPE), (ToggleId, '0'), (IceId, '1'), (SpringId, '2'), (GravityId, '3')];
+    [
+        (BrakeId, VK_ESCAPE),
+        (ToggleId, '0'),
+        (IceId, '1'),
+        (SpringId, '2'),
+        (GravityId, '3'),
+        (WindowPinballId, 'W'),
+        (GravityWellId, 'G')
+    ];
 
     // LL hooks are delivered on the installing thread. Keep delegates rooted
     // for the process lifetime, including any callbacks in flight at shutdown.
@@ -20,18 +41,47 @@ internal sealed class InputManager
     [ThreadStatic] private static InputManager? _owner;
 
     private readonly IInputDevices _devices;
+    private readonly WindowColliderSource? _windows;
+    private readonly ImpactAudioPlayer? _audio;
     private readonly PhysicsEngine _engine;
+    private readonly ConcurrentQueue<Action> _commands = new();
     private volatile nint _window;
     private nint _mouseHook, _keyboardHook;
     private long _inputHeartbeat;
     private Exception? _failure;
-    private ModeKind _kind = ModeKind.IceDrift;
+    private volatile int _kindValue = (int)ModeKind.IceDrift;
+    private volatile int _activePresetValue = -1;
+    private volatile bool _windowPinball;
     private MouseStreamGuard _stream;
 
-    internal InputManager(IInputDevices devices)
+    internal InputManager(
+        IInputDevices devices,
+        WindowColliderSource? windows = null,
+        ImpactAudioPlayer? audio = null)
     {
         _devices = devices;
-        _engine = new PhysicsEngine(NotifyFrame);
+        _windows = windows;
+        _audio = audio;
+        _engine = new PhysicsEngine(
+            NotifyFrame,
+            audio is null ? null : audio.Enqueue,
+            windows is null ? null : () => windows.Snapshot);
+    }
+
+    private ModeKind _kind
+    {
+        get => (ModeKind)_kindValue;
+        set => _kindValue = (int)value;
+    }
+
+    private PresetKind? ActivePresetInternal
+    {
+        get
+        {
+            int raw = _activePresetValue;
+            return raw < 0 ? null : (PresetKind)raw;
+        }
+        set => _activePresetValue = value is { } preset ? (int)preset : -1;
     }
 
     internal void Run()
@@ -79,6 +129,45 @@ internal sealed class InputManager
     }
 
     internal MotionTrace? Trace => _engine.Trace;
+    internal GravityWell[] Wells => _engine.Wells;
+    internal bool WindowPinballEnabled => _windowPinball;
+    internal PresetKind? ActivePreset => ActivePresetInternal;
+    internal bool AudioMuted => _audio?.Muted ?? true;
+
+    internal AppStatusSnapshot Snapshot() => new(
+        _engine.Active,
+        _kind,
+        ActivePresetInternal,
+        _windowPinball,
+        _engine.Wells.Length,
+        AudioMuted,
+        _engine.CurrentSettings,
+        _engine.TargetSettings);
+
+    internal void PostTogglePause() => PostCommand(() => Shortcut(ToggleId));
+    internal void PostSetMode(ModeKind kind) => PostCommand(() => SetMode(kind));
+    internal void PostApplyPreset(PresetKind preset) => PostCommand(() => ApplyPreset(preset));
+    internal void PostSetSettings(PhysicsSettings settings) => PostCommand(() =>
+    {
+        ActivePresetInternal = null;
+        _engine.SetTargetSettings(settings);
+    });
+    internal void PostToggleWindowPinball() => PostCommand(() => SetWindowPinball(!_windowPinball));
+    internal void PostToggleGravityWell() => PostCommand(ToggleGravityWell);
+    internal void PostClearGravityWells() => PostCommand(() => _engine.ClearWells());
+    internal void ToggleMute()
+    {
+        if (_audio is not null) _audio.Muted = !_audio.Muted;
+    }
+    internal void RequestExit() => Stop();
+
+    private void PostCommand(Action command)
+    {
+        if (_engine.Stopped) return;
+        _commands.Enqueue(command);
+        nint hwnd = _window;
+        if (hwnd != 0) _ = PostMessage(hwnd, CommandMessage, 0, 0);
+    }
 
     internal void Fail(Exception error)
     {
@@ -188,12 +277,42 @@ internal sealed class InputManager
                 }
                 else Activate();
                 return;
-            case IceId: _kind = ModeKind.IceDrift; break;
-            case SpringId: _kind = ModeKind.SpringCursor; break;
-            case GravityId: _kind = ModeKind.GravityBounce; break;
-            default: return;
+            case IceId: SetMode(ModeKind.IceDrift); return;
+            case SpringId: SetMode(ModeKind.SpringCursor); return;
+            case GravityId: SetMode(ModeKind.GravityBounce); return;
+            case WindowPinballId: SetWindowPinball(!_windowPinball); return;
+            case GravityWellId: ToggleGravityWell(); return;
         }
+    }
+
+    private void SetMode(ModeKind kind)
+    {
+        _kind = kind;
+        ActivePresetInternal = null;
         if (_engine.Active) Activate();
+    }
+
+    private void ApplyPreset(PresetKind preset)
+    {
+        var def = PhysicsPreset.Get(preset);
+        ActivePresetInternal = preset;
+        _engine.SetTargetSettings(def.Settings);
+        SetWindowPinball(def.WindowPinball);
+        bool modeChanged = _kind != def.Mode;
+        _kind = def.Mode;
+        if (modeChanged && _engine.Active) Activate();
+    }
+
+    private void SetWindowPinball(bool enabled)
+    {
+        _windowPinball = enabled;
+        _windows?.SetEnabled(enabled);
+    }
+
+    private void ToggleGravityWell()
+    {
+        var position = _engine.Latest?.Position ?? _devices.GetPosition();
+        _engine.ToggleWell(position);
     }
 
     private void NotifyFrame()
@@ -228,6 +347,11 @@ internal sealed class InputManager
                     break;
                 case WM_DISPLAYCHANGE:
                     if (_engine.Active) Activate();
+                    break;
+                case CommandMessage:
+                    handled = true;
+                    while (_commands.TryDequeue(out var command) && !_engine.Stopped)
+                        command();
                     break;
                 case FrameMessage:
                     handled = true;

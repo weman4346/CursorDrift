@@ -24,6 +24,9 @@ internal static class Program
             InputPolicyTests.Run();
             InputManagerTests.Run();
             OverlayTests.Run();
+            WindowColliderTests.Run();
+            GravityWellTests.Run();
+            PresetAndAudioTests.Run();
             Console.WriteLine($"PASS ({Check.Count:N0} checks)");
             return 0;
         }

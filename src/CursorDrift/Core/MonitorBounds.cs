@@ -11,7 +11,15 @@ internal readonly record struct MonitorRect(int Left, int Top, int Right, int Bo
     internal Vector2 Max => new(Right - 1, Bottom - 1);
 }
 
-internal readonly record struct WallImpact(Vector2 Position, Vector2 Inward, Vector2 Incoming);
+internal readonly record struct WallImpact(
+    Vector2 Position,
+    Vector2 Inward,
+    Vector2 Incoming,
+    Vector2 EdgeStart = default,
+    Vector2 EdgeEnd = default)
+{
+    internal bool HasWindowEdge => EdgeStart != EdgeEnd;
+}
 
 internal sealed class MonitorBounds
 {
@@ -139,6 +147,65 @@ internal sealed class MonitorBounds
 
         velocity = Vector2.Zero;
         return position;
+    }
+
+    internal bool TryFirstWallHit(Vector2 start, Vector2 displacement,
+        out float tHit, out Vector2 hitPosition, out bool blockedX, out bool blockedY)
+    {
+        tHit = 1f;
+        hitPosition = Clamp(start);
+        blockedX = blockedY = false;
+        if (!IsFinite(start) || !IsFinite(displacement) || displacement == Vector2.Zero)
+            return false;
+
+        var position = hitPosition;
+        var target = position + displacement;
+        var remaining = displacement;
+        float covered = 0f;
+        bool atEnd = false;
+        for (int budget = 16 * (_areas.Length + 1); budget > 0; budget--)
+        {
+            float advance = 0f;
+            var next = position;
+            bool bX = true, bY = true;
+            foreach (var area in _areas)
+            {
+                var min = area.Min;
+                var max = area.Max;
+                if (Vector2.Clamp(position, min, max) != position) continue;
+
+                float tx = ExitTime(position.X, remaining.X, min.X, max.X);
+                float ty = ExitTime(position.Y, remaining.Y, min.Y, max.Y);
+                bX &= tx <= 0;
+                bY &= ty <= 0;
+                float exit = MathF.Min(tx, ty);
+                if (exit > 1 || (atEnd && exit > 0))
+                    return false;
+                if (exit <= advance) continue;
+
+                advance = exit;
+                next = Vector2.Clamp(position + remaining * exit, min, max);
+                if (tx == exit) next.X = remaining.X > 0 ? max.X : min.X;
+                if (ty == exit) next.Y = remaining.Y > 0 ? max.Y : min.Y;
+            }
+
+            if (advance > 0)
+            {
+                covered += (1f - covered) * advance;
+                position = next;
+                atEnd = advance == 1;
+                if (!atEnd) remaining = target - position;
+                continue;
+            }
+
+            if (!bX && !bY) bX = bY = true;
+            tHit = Math.Clamp(covered, 0f, 1f);
+            hitPosition = position;
+            blockedX = bX;
+            blockedY = bY;
+            return true;
+        }
+        return false;
     }
 
     private static float ExitTime(float p, float d, float min, float max) =>

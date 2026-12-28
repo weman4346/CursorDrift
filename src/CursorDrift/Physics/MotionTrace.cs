@@ -9,10 +9,12 @@ namespace CursorDrift.Physics;
 // Glancing blows need both the full velocity for the trail and its normal
 // component for the burst.
 internal readonly record struct MotionSample(double Time, Vector2 From, Vector2 To,
-    Vector2 Velocity, Vector2? Anchor, Vector2 Inward)
+    Vector2 Velocity, Vector2? Anchor, Vector2 Inward,
+    Vector2 EdgeStart = default, Vector2 EdgeEnd = default)
 {
     internal float Speed => Velocity.Length();
     internal float ImpactSpeed => -Vector2.Dot(Velocity, Inward);
+    internal bool HasWindowEdge => EdgeStart != EdgeEnd;
 }
 
 internal sealed class MotionTrace
@@ -32,7 +34,7 @@ internal sealed class MotionTrace
         Kind = kind;
         Bounds = bounds;
         _last = start;
-        OnImpact = hit => Write(hit.Position, hit.Incoming, null, hit.Inward);
+        OnImpact = hit => Write(hit.Position, hit.Incoming, null, hit.Inward, hit.EdgeStart, hit.EdgeEnd);
     }
 
     internal static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
@@ -48,9 +50,10 @@ internal sealed class MotionTrace
             Write(mode.Position, mode.Velocity, mode.Anchor, default);
     }
 
-    private void Write(Vector2 to, Vector2 velocity, Vector2? anchor, Vector2 inward)
+    private void Write(Vector2 to, Vector2 velocity, Vector2? anchor, Vector2 inward,
+        Vector2 edgeStart = default, Vector2 edgeEnd = default)
     {
-        _path.Writer.TryWrite(new(_time, _last, to, velocity, anchor, inward));
+        _path.Writer.TryWrite(new(_time, _last, to, velocity, anchor, inward, edgeStart, edgeEnd));
         _last = to;
         _lastAnchor = anchor;
     }

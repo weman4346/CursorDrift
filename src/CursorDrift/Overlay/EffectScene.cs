@@ -16,35 +16,49 @@ internal readonly record struct Spark(double Birth, Vector2 Origin, Vector2 Velo
     }
 }
 
+internal readonly record struct EdgeFlash(double Birth, Vector2 Start, Vector2 End,
+    Vector2 Contact, float Strength, float Lifetime);
+
 internal sealed class EffectScene
 {
     internal const float TrailLifetime = 0.115f;
     internal const int SparkCapacity = 192;
+    internal const int EdgeFlashCapacity = 16;
+    internal const float EdgeFlashLifetime = 0.22f;
     private const float MinHitSpeed = 160;
     private readonly MotionSample[] _trail = new MotionSample[32];
     private readonly Spark[] _sparks = new Spark[SparkCapacity];
+    private readonly EdgeFlash[] _edgeFlashes = new EdgeFlash[EdgeFlashCapacity];
     private readonly Random _random;
     private MotionTrace? _source;
-    private int _segments, _particles;
+    private GravityWell[] _wells = [];
+    private int _segments, _particles, _edgeCount;
 
     internal EffectScene(int? seed = null) => _random = seed is int n ? new Random(n) : new Random();
 
     internal ModeKind Kind => _source?.Kind ?? ModeKind.IceDrift;
     internal ReadOnlySpan<MotionSample> Trail => _trail.AsSpan(0, _segments);
     internal ReadOnlySpan<Spark> Sparks => _sparks.AsSpan(0, _particles);
+    internal ReadOnlySpan<EdgeFlash> EdgeFlashes => _edgeFlashes.AsSpan(0, _edgeCount);
+    internal ReadOnlySpan<GravityWell> Wells => _wells;
     internal Vector2 Position { get; private set; }
     internal Vector2? Anchor { get; private set; }
-    internal bool Visible => _segments != 0 || _particles != 0 || Anchor.HasValue;
+    internal bool Visible => _segments != 0 || _particles != 0 || _edgeCount != 0 || _wells.Length != 0 || Anchor.HasValue;
 
-    internal void Update(MotionTrace? source, double now)
+    internal void Update(MotionTrace? source, double now, GravityWell[]? wells = null)
     {
         if (source != _source)
         {
             _source = source;
-            _segments = _particles = 0;
+            _segments = _particles = _edgeCount = 0;
             Anchor = null;
         }
-        if (source is null) return;
+        if (source is null)
+        {
+            _wells = [];
+            return;
+        }
+        _wells = wells ?? [];
 
         int alive = 0;
         foreach (ref readonly var segment in Trail)
@@ -54,6 +68,10 @@ internal sealed class EffectScene
         foreach (ref readonly var spark in Sparks)
             if (now - spark.Birth < spark.Lifetime) _sparks[alive++] = spark;
         _particles = alive;
+        alive = 0;
+        foreach (ref readonly var flash in EdgeFlashes)
+            if (now - flash.Birth < flash.Lifetime) _edgeFlashes[alive++] = flash;
+        _edgeCount = alive;
 
         for (int i = 0; i < MotionTrace.Capacity && source.TryRead(out var sample); i++)
         {
@@ -67,7 +85,16 @@ internal sealed class EffectScene
                 _trail[_segments++] = sample;
             }
             if (sample.ImpactSpeed >= MinHitSpeed && age < 0.45)
+            {
                 Burst(sample, age);
+                if (sample.HasWindowEdge && age < EdgeFlashLifetime)
+                {
+                    float strength = MathF.Sqrt(Math.Clamp((sample.ImpactSpeed - MinHitSpeed) / 4200, 0, 1));
+                    MakeRoom(_edgeFlashes, ref _edgeCount, 1);
+                    _edgeFlashes[_edgeCount++] = new EdgeFlash(
+                        sample.Time, sample.EdgeStart, sample.EdgeEnd, sample.To, strength, EdgeFlashLifetime);
+                }
+            }
         }
     }
 

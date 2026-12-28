@@ -13,6 +13,9 @@ internal static class NativeMethods
     internal const int VK_F12 = 0x7B, VK_ESCAPE = 0x1B, VK_CONTROL = 0x11, VK_MENU = 0x12;
     internal const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
     internal const uint LLMHF_INJECTED = 1, LLMHF_LOWER_IL_INJECTED = 2;
+    internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
+    internal const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
+    internal const int WS_EX_TRANSPARENT = 0x00000020, WS_CHILD = 0x40000000;
     internal const uint RID_INPUT = 0x10000003, RIDEV_INPUTSINK = 0x100, RIDEV_REMOVE = 1;
     internal const uint RIM_TYPEMOUSE = 0;
     internal const ushort MOUSE_MOVE_ABSOLUTE = 1;
@@ -60,10 +63,11 @@ internal static class NativeMethods
     private struct Point { internal int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Rect { internal int Left, Top, Right, Bottom; }
+    internal struct NativeRect { internal int Left, Top, Right, Bottom; }
 
     internal delegate nint HookProc(int code, nint wParam, nint lParam);
-    private delegate bool MonitorProc(nint monitor, nint dc, ref Rect rect, nint data);
+    internal delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+    private delegate bool MonitorProc(nint monitor, nint dc, ref NativeRect rect, nint data);
 
     [DllImport("user32.dll")]
     internal static extern nint GetThreadDpiAwarenessContext();
@@ -111,6 +115,36 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
 
+    [DllImport("user32.dll")]
+    internal static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
+
+    [DllImport("user32.dll")]
+    internal static extern bool IsWindowVisible(nint hwnd);
+
+    [DllImport("user32.dll")]
+    internal static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    internal static extern int GetWindowLongW(nint hwnd, int index);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    internal static extern int GetClassNameW(nint hwnd, char[] buffer, int maxCount);
+
+    [DllImport("user32.dll")]
+    internal static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out NativeRect value, int size);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool DestroyIcon(nint handle);
+
     [DllImport("kernel32.dll", EntryPoint = "CreateWaitableTimerExW", SetLastError = true)]
     internal static extern SafeWaitHandle CreateWaitableTimerEx(nint attributes, nint name,
         uint flags, uint access);
@@ -134,7 +168,7 @@ internal static class NativeMethods
     internal static MonitorBounds ReadBounds()
     {
         var screens = new List<MonitorRect>();
-        bool Collect(nint monitor, nint dc, ref Rect r, nint data)
+        bool Collect(nint monitor, nint dc, ref NativeRect r, nint data)
         {
             screens.Add(new(r.Left, r.Top, r.Right, r.Bottom));
             return true;

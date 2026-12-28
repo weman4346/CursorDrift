@@ -46,7 +46,10 @@ internal sealed class MouseDelta
 
 internal sealed record PhysicsFrame(Vector2 Position, Vector2 Velocity, Vector2? Anchor);
 
-internal sealed class PhysicsEngine(Action frameReady)
+internal sealed class PhysicsEngine(
+    Action frameReady,
+    Action<WallImpact>? onImpact = null,
+    Func<WindowRect[]>? readObstacles = null)
 {
     // Replacing a session also discards its pending deltas, velocity and output.
     // Only the physics thread touches Mode after the initial publication.
@@ -72,8 +75,13 @@ internal sealed class PhysicsEngine(Action frameReady)
         }
     }
 
+    private const float SettingsBlendRate = 8f;
+    private readonly object _stateGate = new();
     private volatile Session? _session;
     private volatile bool _stopped;
+    private volatile GravityWell[] _wells = [];
+    private PhysicsSettings _currentSettings = PhysicsSettings.Default;
+    private PhysicsSettings _targetSettings = PhysicsSettings.Default;
     private long _heartbeat;
     private (int X, int Y) _lastOutput;
 
@@ -84,6 +92,63 @@ internal sealed class PhysicsEngine(Action frameReady)
     internal long Heartbeat => Interlocked.Read(ref _heartbeat);
     internal PhysicsFrame? Latest => _stopped ? null : _session?.Latest;
     internal MotionTrace? Trace => _stopped ? null : _session?.Trace;
+    internal GravityWell[] Wells => _stopped ? [] : _wells;
+    internal PhysicsSettings CurrentSettings { get { lock (_stateGate) return _currentSettings; } }
+    internal PhysicsSettings TargetSettings { get { lock (_stateGate) return _targetSettings; } }
+
+    internal void SetTargetSettings(PhysicsSettings target, bool immediate = false)
+    {
+        var clamped = new PhysicsSettings(
+            Math.Clamp(target.Friction, 0f, 12f),
+            Math.Clamp(target.Elasticity, 0f, 1f),
+            Math.Clamp(target.Stiffness, 0f, 1600f));
+        lock (_stateGate)
+        {
+            _targetSettings = clamped;
+            if (immediate) _currentSettings = clamped;
+        }
+    }
+
+    internal int ToggleWell(Vector2 position, double? now = null)
+    {
+        if (_stopped) return 0;
+        lock (_stateGate)
+        {
+            var current = _wells;
+            float mergeSq = GravityWellField.MergeRadius * GravityWellField.MergeRadius;
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (Vector2.DistanceSquared(current[i].Position, position) > mergeSq) continue;
+                if (current.Length == 1)
+                {
+                    _wells = [];
+                    return 0;
+                }
+                var removed = new GravityWell[current.Length - 1];
+                if (i > 0) Array.Copy(current, 0, removed, 0, i);
+                if (i < current.Length - 1) Array.Copy(current, i + 1, removed, i, current.Length - i - 1);
+                _wells = removed;
+                return removed.Length;
+            }
+
+            if (current.Length >= GravityWellField.MaxWells)
+            {
+                _wells = [];
+                return 0;
+            }
+
+            var next = new GravityWell[current.Length + 1];
+            Array.Copy(current, next, current.Length);
+            next[^1] = new GravityWell(position, now ?? MotionTrace.Now);
+            _wells = next;
+            return next.Length;
+        }
+    }
+
+    internal void ClearWells()
+    {
+        lock (_stateGate) _wells = [];
+    }
 
     internal void Activate(ModeKind kind, MonitorBounds bounds, Vector2 position)
     {
@@ -125,12 +190,32 @@ internal sealed class PhysicsEngine(Action frameReady)
         var mode = session.Mode;
         Vector2 before = mode.Position;
         Vector2 input = session.Input.Drain() / steps;
+        WindowRect[] obstacles = readObstacles?.Invoke() ?? [];
+        GravityWell[] wells = _wells;
+        Action<WallImpact> impactHandler = onImpact is null
+            ? session.Trace.OnImpact
+            : hit =>
+            {
+                session.Trace.OnImpact(hit);
+                onImpact(hit);
+            };
+        float blendAlpha = 1f - MathF.Exp(-SettingsBlendRate * (float)FixedStepClock.Step);
         for (int i = 0; i < steps; i++)
         {
             if (_stopped || _session != session) return;
+            PhysicsSettings settings;
+            lock (_stateGate)
+            {
+                if (!_currentSettings.NearlyEquals(_targetSettings))
+                {
+                    var blended = PhysicsSettings.Lerp(_currentSettings, _targetSettings, blendAlpha);
+                    _currentSettings = blended.NearlyEquals(_targetSettings) ? _targetSettings : blended;
+                }
+                settings = _currentSettings;
+            }
             session.Trace.BeginStep(now - (steps - 1 - i) * FixedStepClock.Step);
-            mode.Step(input, (float)FixedStepClock.Step, PhysicsSettings.Default, session.Bounds,
-                session.Trace.OnImpact);
+            mode.Step(input, (float)FixedStepClock.Step, settings, session.Bounds,
+                impactHandler, obstacles, wells);
             session.Trace.FinishStep(mode);
         }
         if (session.Latest is { } previous && before == mode.Position &&

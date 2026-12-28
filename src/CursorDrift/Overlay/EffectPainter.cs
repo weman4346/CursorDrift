@@ -22,9 +22,22 @@ internal static class EffectPainter
     private static readonly Pen[] FireGlow = Ramp(t => Stroke(0xff7718, t * 0.32, 1.8 + 3 * t));
     private static readonly Brush Flash = Halo(0xfffaac, 0xff6c00);
     private static readonly Brush Target = Halo(0xffddff, 0x8100ff);
+    private static readonly Brush WellHalo = Halo(0x8864ff, 0x261a5e);
+    private static readonly Brush WellCore = Solid(0x080b14, 0.90);
+    private static readonly Brush WellMote = Solid(0xdcf6ff, 0.85);
+    private static readonly Pen WellPhotonRing = Stroke(0xf2e6ff, 0.86, 1.1);
+    private static readonly Pen WellArcOuter = Stroke(0xa88cff, 0.60, 1.5);
+    private static readonly Pen WellArcInner = Stroke(0x5be0ff, 0.40, 1.1);
+    private static readonly Pen[] EdgeRim = Ramp(t => Stroke(0x5de8ff, t * 0.24, 1.6));
+    private static readonly Pen[] EdgeGlow = Ramp(t => Stroke(0x41e7ff, t * 0.46, 5.5 + 3.5 * t));
+    private static readonly Pen[] EdgeCore = Ramp(t => Stroke(0xfff4cf, t * 0.95, 1.4 + 1.2 * t));
 
     internal static void Draw(DrawingContext dc, EffectScene scene, double now)
     {
+        foreach (ref readonly GravityWell well in scene.Wells)
+            DrawGravityWell(dc, well, now);
+        foreach (ref readonly EdgeFlash flash in scene.EdgeFlashes)
+            DrawEdgeFlash(dc, flash, now);
         if (!scene.Trail.IsEmpty)
         {
             var palette = scene.Kind switch
@@ -37,6 +50,64 @@ internal static class EffectPainter
         }
         if (scene.Anchor is { } hand) DrawWire(dc, scene.Position, hand);
         foreach (ref readonly Spark spark in scene.Sparks) DrawSpark(dc, spark, now);
+    }
+
+    private static void DrawGravityWell(DrawingContext dc, in GravityWell well, double now)
+    {
+        double age = Math.Max(0.0, now - well.BirthTime);
+        double birth = Math.Clamp(age / 0.25, 0.0, 1.0);
+        double scale = 0.25 + 0.75 * (1.0 - Math.Pow(1.0 - birth, 3.0));
+        double angle = age * 46.0;
+        Point center = PointAt(well.Position);
+
+        dc.PushOpacity(0.30 + 0.70 * birth);
+        dc.DrawEllipse(WellHalo, null, center, 44 * scale, 44 * scale);
+
+        dc.PushTransform(new RotateTransform(angle * 0.65, center.X, center.Y));
+        dc.DrawEllipse(null, WellArcOuter, center, 25 * scale, 10.5 * scale);
+        dc.Pop();
+
+        dc.PushTransform(new RotateTransform(-angle * 1.1 + 52.0, center.X, center.Y));
+        dc.DrawEllipse(null, WellArcInner, center, 21 * scale, 8.5 * scale);
+        dc.Pop();
+
+        for (int i = 0; i < 3; i++)
+        {
+            double theta = age * 2.4 + i * (Math.PI * 2.0 / 3.0);
+            double mx = center.X + Math.Cos(theta) * 28.0 * scale;
+            double my = center.Y + Math.Sin(theta) * 14.0 * scale;
+            dc.DrawEllipse(WellMote, null, new Point(mx, my), 1.4, 1.4);
+        }
+
+        dc.DrawEllipse(WellCore, WellPhotonRing, center, 9.5 * scale, 9.5 * scale);
+        dc.Pop();
+    }
+
+    private static void DrawEdgeFlash(DrawingContext dc, in EdgeFlash flash, double now)
+    {
+        float age = MathF.Max(0f, (float)(now - flash.Birth));
+        float left = Math.Clamp(1f - age / flash.Lifetime, 0f, 1f);
+        float fade = left * left;
+        if (fade <= 0f) return;
+
+        Vector2 delta = flash.End - flash.Start;
+        float edgeLen = delta.Length();
+        if (edgeLen < 1f) return;
+
+        int rimLevel = Index(fade * (0.45f + 0.55f * flash.Strength));
+        dc.DrawLine(EdgeRim[rimLevel], PointAt(flash.Start), PointAt(flash.End));
+
+        Vector2 dir = delta / edgeLen;
+        float contactDist = Math.Clamp(Vector2.Dot(flash.Contact - flash.Start, dir), 0f, edgeLen);
+        float halfSpan = MathF.Min(edgeLen * 0.5f, (110f + 220f * flash.Strength) * 0.5f);
+        float segStart = MathF.Max(0f, contactDist - halfSpan);
+        float segEnd = MathF.Min(edgeLen, contactDist + halfSpan);
+        Point p0 = PointAt(flash.Start + dir * segStart);
+        Point p1 = PointAt(flash.Start + dir * segEnd);
+
+        int level = Index(fade * (0.6f + 0.4f * flash.Strength));
+        dc.DrawLine(EdgeGlow[level], p0, p1);
+        dc.DrawLine(EdgeCore[level], p0, p1);
     }
 
     private static void DrawTrail(DrawingContext dc, ReadOnlySpan<MotionSample> trail,
@@ -148,6 +219,13 @@ internal static class EffectPainter
 
     private static Color ColorOf(int rgb, double alpha) =>
         Color.FromArgb((byte)(alpha * 255), (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+
+    private static SolidColorBrush Solid(int rgb, double opacity)
+    {
+        var brush = new SolidColorBrush(ColorOf(rgb, opacity));
+        brush.Freeze();
+        return brush;
+    }
 
     private static Pen Stroke(int rgb, double opacity, double width, bool round = true)
     {

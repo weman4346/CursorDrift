@@ -1,0 +1,185 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.Windows.Threading;
+using CursorDrift.Core;
+using CursorDrift.Physics;
+
+namespace CursorDrift.UI;
+
+// Runs the system tray icon and settings window on a dedicated STA thread,
+// completely isolated from the Win32 input hook and physics threads.
+internal sealed class TrayHost : IDisposable
+{
+    private readonly InputManager _input;
+    private readonly ManualResetEventSlim _ready = new(false);
+    private readonly Thread _thread;
+    private volatile Dispatcher? _dispatcher;
+    private volatile bool _disposing;
+
+    internal TrayHost(InputManager input)
+    {
+        _input = input;
+        _thread = new Thread(Run) { IsBackground = true, Name = "CursorDrift tray" };
+        _thread.SetApartmentState(ApartmentState.STA);
+    }
+
+    internal void Start()
+    {
+        _thread.Start();
+        _ready.Wait(TimeSpan.FromSeconds(3));
+    }
+
+    private void Run()
+    {
+        NotifyIcon? icon = null;
+        ContextMenuStrip? menu = null;
+        SettingsWindow? settings = null;
+        Icon? appIcon = null;
+        nint iconHandle = 0;
+
+        try
+        {
+            _dispatcher = Dispatcher.CurrentDispatcher;
+            (appIcon, iconHandle) = CreateTrayIcon();
+            settings = new SettingsWindow(_input);
+
+            menu = new ContextMenuStrip();
+            var toggleItem = new ToolStripMenuItem("暂停 / 恢复 (Ctrl+Alt+0)", null, (_, _) => _input.PostTogglePause());
+            var iceRinkItem = new ToolStripMenuItem("Ice Rink (冰场滑行)", null, (_, _) => _input.PostApplyPreset(PresetKind.IceRink));
+            var pinballPresetItem = new ToolStripMenuItem("Pinball (桌面弹珠台)", null, (_, _) => _input.PostApplyPreset(PresetKind.Pinball));
+            var zeroGItem = new ToolStripMenuItem("Zero-G (零重力轨道)", null, (_, _) => _input.PostApplyPreset(PresetKind.ZeroG));
+            var iceModeItem = new ToolStripMenuItem("冰面漂移 (Ctrl+Alt+1)", null, (_, _) => _input.PostSetMode(ModeKind.IceDrift));
+            var springModeItem = new ToolStripMenuItem("橡皮筋牵引 (Ctrl+Alt+2)", null, (_, _) => _input.PostSetMode(ModeKind.SpringCursor));
+            var gravityModeItem = new ToolStripMenuItem("重力弹珠 (Ctrl+Alt+3)", null, (_, _) => _input.PostSetMode(ModeKind.GravityBounce));
+            var pinballToggleItem = new ToolStripMenuItem("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", null, (_, _) => _input.PostToggleWindowPinball());
+            var wellToggleItem = new ToolStripMenuItem("放置/移除黑洞 (Ctrl+Alt+G)", null, (_, _) => _input.PostToggleGravityWell());
+            var wellClearItem = new ToolStripMenuItem("清除所有黑洞", null, (_, _) => _input.PostClearGravityWells());
+            var muteItem = new ToolStripMenuItem("静音 Mute Sound", null, (_, _) => _input.ToggleMute());
+            var settingsItem = new ToolStripMenuItem("打开设置面板 / Settings...", null, (_, _) => ShowSettings(settings));
+            var exitItem = new ToolStripMenuItem("退出 CursorDrift (F12)", null, (_, _) => _input.RequestExit());
+
+            var modeMenu = new ToolStripMenuItem("物理模式 Mode");
+            modeMenu.DropDownItems.AddRange([iceModeItem, springModeItem, gravityModeItem]);
+
+            menu.Items.Add(toggleItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripLabel("手感预设 Presets"));
+            menu.Items.Add(iceRinkItem);
+            menu.Items.Add(pinballPresetItem);
+            menu.Items.Add(zeroGItem);
+            menu.Items.Add(modeMenu);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(pinballToggleItem);
+            menu.Items.Add(wellToggleItem);
+            menu.Items.Add(wellClearItem);
+            menu.Items.Add(muteItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(settingsItem);
+            menu.Items.Add(exitItem);
+
+            menu.Opening += (_, _) =>
+            {
+                var snap = _input.Snapshot();
+                toggleItem.Text = snap.Active ? "暂停物理 (Ctrl+Alt+0)" : "恢复物理 (Ctrl+Alt+0)";
+                iceRinkItem.Checked = snap.ActivePreset == PresetKind.IceRink;
+                pinballPresetItem.Checked = snap.ActivePreset == PresetKind.Pinball;
+                zeroGItem.Checked = snap.ActivePreset == PresetKind.ZeroG;
+                iceModeItem.Checked = snap.Kind == ModeKind.IceDrift;
+                springModeItem.Checked = snap.Kind == ModeKind.SpringCursor;
+                gravityModeItem.Checked = snap.Kind == ModeKind.GravityBounce;
+                pinballToggleItem.Checked = snap.WindowPinball;
+                wellClearItem.Text = $"清除所有黑洞 ({snap.WellCount}/{GravityWellField.MaxWells})";
+                wellClearItem.Enabled = snap.WellCount > 0;
+                muteItem.Checked = snap.AudioMuted;
+            };
+
+            icon = new NotifyIcon
+            {
+                Icon = appIcon,
+                Text = "CursorDrift v0.3.0 — F12 紧急退出",
+                ContextMenuStrip = menu,
+                Visible = true
+            };
+            icon.MouseClick += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                    ToggleSettings(settings);
+            };
+
+            _ready.Set();
+            if (!_disposing) Dispatcher.Run();
+        }
+        catch
+        {
+            // Tray UI is optional; never prevent emergency shutdown or strand hooks.
+            _ready.Set();
+        }
+        finally
+        {
+            if (icon is not null)
+            {
+                icon.Visible = false;
+                icon.Dispose();
+            }
+            menu?.Dispose();
+            if (settings is not null)
+            {
+                settings.AllowClose();
+                settings.Close();
+            }
+            appIcon?.Dispose();
+            if (iconHandle != 0) _ = NativeMethods.DestroyIcon(iconHandle);
+        }
+    }
+
+    private static void ToggleSettings(SettingsWindow settings)
+    {
+        if (settings.IsVisible)
+            settings.Hide();
+        else
+            ShowSettings(settings);
+    }
+
+    private static void ShowSettings(SettingsWindow settings)
+    {
+        if (!settings.IsVisible) settings.Show();
+        if (settings.WindowState == System.Windows.WindowState.Minimized)
+            settings.WindowState = System.Windows.WindowState.Normal;
+        settings.Activate();
+    }
+
+    private static (Icon Icon, nint Handle) CreateTrayIcon()
+    {
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using var bg = new SolidBrush(Color.FromArgb(245, 16, 22, 36));
+            using var ring = new Pen(Color.FromArgb(255, 65, 231, 255), 2.5f);
+            using var trail = new Pen(Color.FromArgb(220, 96, 175, 255), 2.5f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            };
+            using var dot = new SolidBrush(Color.FromArgb(255, 255, 232, 160));
+            g.FillEllipse(bg, 2, 2, 28, 28);
+            g.DrawArc(ring, 5, 5, 22, 22, 200, 210);
+            g.DrawBezier(trail, 8, 21, 13, 19, 17, 15, 22, 10);
+            g.FillEllipse(dot, 20, 8, 5, 5);
+        }
+        nint handle = bmp.GetHicon();
+        var icon = Icon.FromHandle(handle);
+        return (icon, handle);
+    }
+
+    public void Dispose()
+    {
+        if (_disposing) return;
+        _disposing = true;
+        _dispatcher?.BeginInvokeShutdown(DispatcherPriority.Send);
+        bool exited = !_thread.IsAlive || _thread.Join(500);
+        if (exited) _ready.Dispose();
+    }
+}
