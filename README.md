@@ -1,6 +1,6 @@
 # CursorDrift
 
-给 Windows 光标加一点惯性。快速甩一下鼠标，手停了，光标还会沿着冰面滑出去，撞到屏幕边缘再弹回来。
+给 Windows 光标加一点惯性。快速甩一下鼠标，手停了，光标还会沿着冰面滑出去，撞到屏幕边缘再弹回来
 
 [下载 Windows x64 单文件版](https://github.com/zqs534/CursorDrift/releases/latest/download/CursorDrift-win-x64.exe) · [查看发布说明和校验值](https://github.com/zqs534/CursorDrift/releases/latest) · [观看 12 秒演示](https://github.com/zqs534/CursorDrift/releases/download/v0.2.0/CursorDrift-preview.mp4)
 
