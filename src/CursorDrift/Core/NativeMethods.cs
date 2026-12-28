@@ -1,0 +1,146 @@
+using System.ComponentModel;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace CursorDrift.Core;
+
+internal static class NativeMethods
+{
+    internal const int WM_INPUT = 0x00FF, WM_HOTKEY = 0x0312, WM_DISPLAYCHANGE = 0x007E;
+    internal const int WM_MOUSEMOVE = 0x0200, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
+    internal const int WH_MOUSE_LL = 14, WH_KEYBOARD_LL = 13;
+    internal const int VK_F12 = 0x7B, VK_ESCAPE = 0x1B, VK_CONTROL = 0x11, VK_MENU = 0x12;
+    internal const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
+    internal const uint LLMHF_INJECTED = 1, LLMHF_LOWER_IL_INJECTED = 2;
+    internal const uint RID_INPUT = 0x10000003, RIDEV_INPUTSINK = 0x100, RIDEV_REMOVE = 1;
+    internal const uint RIM_TYPEMOUSE = 0;
+    internal const ushort MOUSE_MOVE_ABSOLUTE = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawInputDevice
+    {
+        internal ushort UsagePage, Usage;
+        internal uint Flags;
+        internal nint Target;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawInputHeader
+    {
+        internal uint Type, Size;
+        internal nint Device, WParam;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    internal struct RawMouse
+    {
+        [FieldOffset(0)] internal ushort Flags;
+        // Button union and raw button state occupy bytes 4..11.
+        [FieldOffset(12)] internal int LastX;
+        [FieldOffset(16)] internal int LastY;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawMousePacket
+    {
+        internal RawInputHeader Header;
+        internal RawMouse Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MouseHookData
+    {
+        internal int X, Y;
+        internal uint MouseData, Flags, Time;
+        internal nuint ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { internal int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { internal int Left, Top, Right, Bottom; }
+
+    internal delegate nint HookProc(int code, nint wParam, nint lParam);
+    private delegate bool MonitorProc(nint monitor, nint dc, ref Rect rect, nint data);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetThreadDpiAwarenessContext();
+
+    [DllImport("user32.dll")]
+    internal static extern bool AreDpiAwarenessContextsEqual(nint first, nint second);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool RegisterRawInputDevices(in RawInputDevice device, uint count, uint size);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern uint GetRawInputData(nint handle, uint command, out RawMousePacket data,
+        ref uint size, uint headerSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool RegisterHotKey(nint hwnd, int id, uint modifiers, uint key);
+
+    [DllImport("user32.dll")]
+    internal static extern bool UnregisterHotKey(nint hwnd, int id);
+
+    [DllImport("user32.dll")]
+    internal static extern short GetAsyncKeyState(int key);
+
+    [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
+    internal static extern bool PostMessage(nint hwnd, int message, nint wParam, nint lParam);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    internal static extern nint GetModuleHandle(string? module);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
+    internal static extern nint SetWindowsHookEx(int kind, HookProc procedure, nint module, uint threadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool UnhookWindowsHookEx(nint hook);
+
+    [DllImport("user32.dll")]
+    internal static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetCursorPos(out Point point);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateWaitableTimerExW", SetLastError = true)]
+    internal static extern SafeWaitHandle CreateWaitableTimerEx(nint attributes, nint name,
+        uint flags, uint access);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool SetWaitableTimer(SafeWaitHandle timer, in long dueTime, int period,
+        nint callback, nint argument, bool resume);
+
+    internal static Win32Exception Error(string action)
+    {
+        int code = Marshal.GetLastPInvokeError();
+        return new Win32Exception(code, $"{action} (Win32 {code})");
+    }
+
+    internal static Vector2 CursorPosition()
+    {
+        if (!GetCursorPos(out Point p)) throw Error("无法获取光标位置");
+        return new(p.X, p.Y);
+    }
+
+    internal static MonitorBounds ReadBounds()
+    {
+        var screens = new List<MonitorRect>();
+        bool Collect(nint monitor, nint dc, ref Rect r, nint data)
+        {
+            screens.Add(new(r.Left, r.Top, r.Right, r.Bottom));
+            return true;
+        }
+
+        if (!EnumDisplayMonitors(0, 0, Collect, 0)) throw Error("无法读取显示器布局");
+        return new(screens.ToArray());
+    }
+}

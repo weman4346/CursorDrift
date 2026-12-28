@@ -1,0 +1,109 @@
+using System.Numerics;
+using CursorDrift.Physics;
+
+namespace CursorDrift.Overlay;
+
+// Particles are evaluated at their actual age, so skipped render frames do not
+// slow down a burst or give it a longer lifetime.
+internal readonly record struct Spark(double Birth, Vector2 Origin, Vector2 Velocity,
+    float Lifetime, float Size, bool Flash)
+{
+    internal Vector2 At(float age)
+    {
+        const float drag = 3.4f;
+        return Origin + Velocity * ((1 - MathF.Exp(-drag * age)) / drag)
+            + new Vector2(0, 280 * age * age);
+    }
+}
+
+internal sealed class EffectScene
+{
+    internal const float TrailLifetime = 0.115f;
+    internal const int SparkCapacity = 192;
+    private const float MinHitSpeed = 160;
+    private readonly MotionSample[] _trail = new MotionSample[32];
+    private readonly Spark[] _sparks = new Spark[SparkCapacity];
+    private readonly Random _random;
+    private MotionTrace? _source;
+    private int _segments, _particles;
+
+    internal EffectScene(int? seed = null) => _random = seed is int n ? new Random(n) : new Random();
+
+    internal ModeKind Kind => _source?.Kind ?? ModeKind.IceDrift;
+    internal ReadOnlySpan<MotionSample> Trail => _trail.AsSpan(0, _segments);
+    internal ReadOnlySpan<Spark> Sparks => _sparks.AsSpan(0, _particles);
+    internal Vector2 Position { get; private set; }
+    internal Vector2? Anchor { get; private set; }
+    internal bool Visible => _segments != 0 || _particles != 0 || Anchor.HasValue;
+
+    internal void Update(MotionTrace? source, double now)
+    {
+        if (source != _source)
+        {
+            _source = source;
+            _segments = _particles = 0;
+            Anchor = null;
+        }
+        if (source is null) return;
+
+        int alive = 0;
+        foreach (ref readonly var segment in Trail)
+            if (now - segment.Time < TrailLifetime) _trail[alive++] = segment;
+        _segments = alive;
+        alive = 0;
+        foreach (ref readonly var spark in Sparks)
+            if (now - spark.Birth < spark.Lifetime) _sparks[alive++] = spark;
+        _particles = alive;
+
+        for (int i = 0; i < MotionTrace.Capacity && source.TryRead(out var sample); i++)
+        {
+            Position = sample.To;
+            Anchor = sample.Anchor is { } hand && Vector2.DistanceSquared(hand, Position) > 64
+                ? hand : null;
+            double age = now - sample.Time;
+            if (sample.Speed >= 170 && sample.From != sample.To && age < TrailLifetime)
+            {
+                MakeRoom(_trail, ref _segments, 1);
+                _trail[_segments++] = sample;
+            }
+            if (sample.ImpactSpeed >= MinHitSpeed && age < 0.45)
+                Burst(sample, age);
+        }
+    }
+
+    private void Burst(in MotionSample hit, double age)
+    {
+        float strength = MathF.Sqrt(Math.Clamp((hit.ImpactSpeed - MinHitSpeed) / 4200, 0, 1));
+        int count = 5 + (int)(23 * strength);
+        MakeRoom(_sparks, ref _particles, count + 1);
+        if (age < 0.085f)
+            _sparks[_particles++] = new(hit.Time, hit.To, default, 0.085f, 13 + 27 * strength, true);
+
+        bool corner = hit.Inward.X != 0 && hit.Inward.Y != 0;
+        var axis = corner
+            ? Vector2.Normalize(new Vector2(MathF.Sign(hit.Inward.X), MathF.Sign(hit.Inward.Y)))
+            : hit.Inward;
+        var tangent = new Vector2(-axis.Y, axis.X);
+        float spread = corner ? 0.74f : 1.36f;
+        for (int i = 0; i < count; i++)
+        {
+            // Stratify angles across the inward half-plane, with a narrower
+            // cone at a corner so both components point back into the screen.
+            float angle = ((i + _random.NextSingle()) / count * 2 - 1) * spread;
+            Vector2 direction = axis * MathF.Cos(angle) + tangent * MathF.Sin(angle);
+            float speed = (230 + 730 * strength) * (0.23f + _random.NextSingle() * 0.77f);
+            float lifetime = 0.14f + (0.12f + 0.18f * strength) * _random.NextSingle();
+            if (age < lifetime)
+                _sparks[_particles++] = new(hit.Time, hit.To, direction * speed,
+                    lifetime, 0.45f + _random.NextSingle() * 0.55f, false);
+        }
+    }
+
+    private static void MakeRoom<T>(T[] items, ref int length, int count)
+    {
+        int discard = length + count - items.Length;
+        if (discard <= 0) return;
+        length -= discard;
+        Array.Copy(items, discard, items, 0, length);
+    }
+}

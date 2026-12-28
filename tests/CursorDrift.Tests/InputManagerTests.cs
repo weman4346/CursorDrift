@@ -1,0 +1,175 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CursorDrift.Core;
+using static CursorDrift.Core.NativeMethods;
+
+namespace CursorDrift.Tests;
+
+// Uses the real STA dispatcher, private HWND, watchdog and physics loop. Only
+// messages to our own hidden window are posted. All desktop input APIs are fakes.
+internal static class InputManagerTests
+{
+    private enum Scenario
+    {
+        ShortcutConflict, RawFailure, MouseHookFailure, ReleaseFailure, OutputFailure,
+        F12, Backup, PauseResume, RelativeInput, StalledPump
+    }
+
+    public static void Run()
+    {
+        foreach (var scenario in Enum.GetValues<Scenario>())
+        {
+            using var devices = new FakeDevices(scenario);
+            var app = new InputManager(devices);
+            Exception? failure = null;
+            try { app.Run(); }
+            catch (Exception error) { failure = error; }
+            finally { app.Stop(); }
+
+            string? expected = scenario switch
+            {
+                Scenario.ShortcutConflict => "Ctrl+Alt+2",
+                Scenario.RawFailure => "Raw Input",
+                Scenario.MouseHookFailure => "安装输入钩子",
+                Scenario.ReleaseFailure => "卸载输入钩子",
+                Scenario.OutputFailure => "设置光标位置",
+                Scenario.StalledPump => "线程超时",
+                _ => null
+            };
+            Check.True(expected is null ? failure is null : failure?.Message.Contains(expected) == true,
+                $"{scenario}: expected {expected ?? "success"}, got {failure}");
+            devices.Verify();
+        }
+    }
+
+    private sealed class FakeDevices(Scenario scenario) : IInputDevices, IDisposable
+    {
+        private readonly Stopwatch _watch = Stopwatch.StartNew();
+        private readonly ConcurrentDictionary<nint, HookProc> _hooks = new();
+        private readonly Dictionary<int, int> _shortcuts = new();
+        private readonly ManualResetEventSlim _released = new();
+        private nint _target;
+        private int _activations, _installed, _releaseAttempts, _writes;
+        private bool _timedOut, _braked, _blockedMove, _droppedMouse;
+        private (int X, int Y) _last;
+
+        public bool BrakeHeld() => _timedOut = _watch.Elapsed.TotalSeconds > 5;
+
+        public bool RegisterShortcut(nint hwnd, int id, int key)
+        {
+            if (scenario == Scenario.ShortcutConflict && key == '2') return false;
+            _shortcuts.Add(key, id);
+            return true;
+        }
+
+        public void UnregisterShortcut(nint hwnd, int id) =>
+            _shortcuts.Remove(_shortcuts.Single(pair => pair.Value == id).Key);
+
+        public bool RegisterMouse(nint target)
+        {
+            if (scenario == Scenario.RawFailure) return false;
+            _target = target;
+            return true;
+        }
+
+        public nint InstallHook(int kind, HookProc callback)
+        {
+            if (kind == WH_MOUSE_LL && scenario == Scenario.MouseHookFailure) return 0;
+            if (kind == WH_MOUSE_LL && !_hooks.ContainsKey(WH_KEYBOARD_LL))
+                throw new InvalidOperationException("Missing emergency hook before activation");
+            if (_target == 0 || _shortcuts.Count != 5 || !_hooks.TryAdd(kind, callback))
+                throw new InvalidOperationException("Unsafe activation order or duplicate hook");
+            _installed++;
+            return kind;
+        }
+
+        public bool ReleaseHook(nint hook)
+        {
+            if (hook == WH_MOUSE_LL)
+            {
+                if (scenario == Scenario.ReleaseFailure && Interlocked.Increment(ref _releaseAttempts) == 1)
+                    return false;
+                _droppedMouse = true;
+                _released.Set();
+            }
+            return _hooks.TryRemove(hook, out _);
+        }
+
+        public MonitorBounds GetBounds() => new(new MonitorRect(-400, 0, 900, 700));
+
+        public Vector2 GetPosition()
+        {
+            if (++_activations == 1)
+            {
+                switch (scenario)
+                {
+                    case Scenario.Backup: PostShortcut(VK_ESCAPE); break;
+                    case Scenario.ReleaseFailure: PostShortcut('0'); break;
+                    case Scenario.PauseResume:
+                        PostShortcut('0');
+                        PostShortcut('3');
+                        PostShortcut('0');
+                        break;
+                    case Scenario.StalledPump: _released.Wait(TimeSpan.FromSeconds(3)); break;
+                    default: PostMessage(_target, WM_INPUT, 1, 0); break;
+                }
+            }
+            return new(-100, 300);
+        }
+
+        private void PostShortcut(int key) => PostMessage(_target, WM_HOTKEY, _shortcuts[key], 0);
+
+        public bool ReadMouse(nint handle, out RawMousePacket packet)
+        {
+            packet = default;
+            nint data = Marshal.AllocHGlobal(Marshal.SizeOf<MouseHookData>());
+            try
+            {
+                Marshal.StructureToPtr(new MouseHookData(), data, false);
+                _blockedMove = _hooks[WH_MOUSE_LL](0, WM_MOUSEMOVE, data) == 1;
+                if (scenario == Scenario.F12)
+                {
+                    Marshal.WriteInt32(data, VK_F12);
+                    _braked = _hooks[WH_KEYBOARD_LL](0, WM_KEYDOWN, data) == 1;
+                    return false;
+                }
+                packet.Header.Device = 1;
+                packet.Mouse.LastX = 80;
+                return true;
+            }
+            finally { Marshal.FreeHGlobal(data); }
+        }
+
+        public bool MoveTo(int x, int y)
+        {
+            _writes++;
+            _last = (x, y);
+            if (scenario == Scenario.OutputFailure) return false;
+            PostShortcut(VK_ESCAPE);
+            return true;
+        }
+
+        internal void Verify()
+        {
+            Check.True(!_timedOut && _shortcuts.Count == 0 && _hooks.IsEmpty && _target == 0,
+                $"{scenario}: cleanup and shutdown");
+            Check.True(scenario switch
+            {
+                Scenario.ShortcutConflict or Scenario.RawFailure => _installed == 0,
+                Scenario.MouseHookFailure => _installed == 1 && _activations == 0,
+                Scenario.ReleaseFailure => _releaseAttempts >= 2 && _installed == 2,
+                Scenario.F12 => _braked && _blockedMove && _writes == 0,
+                Scenario.Backup => _droppedMouse && _writes == 0,
+                Scenario.PauseResume => _installed == 3 && _activations == 2 && _last.Y > 300,
+                Scenario.RelativeInput => _blockedMove && _last.X > -100 && _last.Y == 300,
+                Scenario.OutputFailure => _writes == 1,
+                Scenario.StalledPump => _droppedMouse,
+                _ => false
+            }, $"{scenario}: expected safety or movement behavior");
+        }
+
+        public void Dispose() => _released.Dispose();
+    }
+}
