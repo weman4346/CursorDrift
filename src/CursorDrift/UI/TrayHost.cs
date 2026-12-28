@@ -88,7 +88,13 @@ internal sealed class TrayHost : IDisposable
                 iceModeItem.Checked = snap.Kind == ModeKind.IceDrift;
                 springModeItem.Checked = snap.Kind == ModeKind.SpringCursor;
                 gravityModeItem.Checked = snap.Kind == ModeKind.GravityBounce;
+                pinballToggleItem.Text = snap.WindowPinballHotkey is { } pinballKey
+                    ? $"窗口弹珠台 Window Pinball ({pinballKey})"
+                    : "窗口弹珠台 Window Pinball (托盘/面板)";
                 pinballToggleItem.Checked = snap.WindowPinball;
+                wellToggleItem.Text = snap.GravityWellHotkey is { } wellKey
+                    ? $"放置/移除黑洞 ({wellKey})"
+                    : "放置/移除黑洞 (托盘/面板)";
                 wellClearItem.Text = $"清除所有黑洞 ({snap.WellCount}/{GravityWellField.MaxWells})";
                 wellClearItem.Enabled = snap.WellCount > 0;
                 muteItem.Checked = snap.AudioMuted;
@@ -97,7 +103,7 @@ internal sealed class TrayHost : IDisposable
             icon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "CursorDrift v0.3.0 — F12 紧急退出",
+                Text = "CursorDrift v0.3.1 — F12 紧急退出",
                 ContextMenuStrip = menu,
                 Visible = true
             };

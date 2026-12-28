@@ -15,7 +15,7 @@ internal static class InputManagerTests
     {
         ShortcutConflict, RawFailure, MouseHookFailure, ReleaseFailure, OutputFailure,
         F12, Backup, PauseResume, RelativeInput, StalledPump,
-        WindowPinballToggle, GravityWellToggle
+        WindowPinballToggle, GravityWellToggle, PinballFallback, OptionalShortcutsAllConflict
     }
 
     public static void Run()
@@ -61,6 +61,8 @@ internal static class InputManagerTests
         public bool RegisterShortcut(nint hwnd, int id, int key)
         {
             if (scenario == Scenario.ShortcutConflict && key == '2') return false;
+            if (scenario == Scenario.PinballFallback && key == 'W') return false;
+            if (scenario == Scenario.OptionalShortcutsAllConflict && key is 'W' or 'P' or 'G' or 'B') return false;
             _shortcuts.Add(key, id);
             return true;
         }
@@ -80,7 +82,7 @@ internal static class InputManagerTests
             if (kind == WH_MOUSE_LL && scenario == Scenario.MouseHookFailure) return 0;
             if (kind == WH_MOUSE_LL && !_hooks.ContainsKey(WH_KEYBOARD_LL))
                 throw new InvalidOperationException("Missing emergency hook before activation");
-            if (_target == 0 || _shortcuts.Count != 7 || !_hooks.TryAdd(kind, callback))
+            if (_target == 0 || _shortcuts.Count < 5 || !_hooks.TryAdd(kind, callback))
                 throw new InvalidOperationException("Unsafe activation order or duplicate hook");
             _installed++;
             return kind;
@@ -120,6 +122,18 @@ internal static class InputManagerTests
                         break;
                     case Scenario.GravityWellToggle:
                         PostShortcut('G');
+                        PostShortcut(VK_ESCAPE);
+                        break;
+                    case Scenario.PinballFallback:
+                        Check.True(!_shortcuts.ContainsKey('W') && _shortcuts.ContainsKey('P'),
+                            "Pinball hotkey falls back from W to P");
+                        PostShortcut('P');
+                        PostShortcut(VK_ESCAPE);
+                        break;
+                    case Scenario.OptionalShortcutsAllConflict:
+                        Check.True(!_shortcuts.ContainsKey('W') && !_shortcuts.ContainsKey('P') &&
+                            !_shortcuts.ContainsKey('G') && !_shortcuts.ContainsKey('B'),
+                            "All optional shortcuts skipped cleanly on conflict");
                         PostShortcut(VK_ESCAPE);
                         break;
                     default: PostMessage(_target, WM_INPUT, 1, 0); break;
@@ -177,6 +191,8 @@ internal static class InputManagerTests
                 Scenario.StalledPump => _droppedMouse,
                 Scenario.WindowPinballToggle => _droppedMouse && _writes == 0,
                 Scenario.GravityWellToggle => _droppedMouse && _writes == 0,
+                Scenario.PinballFallback => _droppedMouse && _writes == 0,
+                Scenario.OptionalShortcutsAllConflict => _droppedMouse && _writes == 0,
                 _ => false
             }, $"{scenario}: expected safety or movement behavior");
         }

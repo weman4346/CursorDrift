@@ -43,7 +43,7 @@ internal sealed class SettingsWindow : Window
         var dangerBg = BrushOf(0x3a1d24);
         var dangerFg = BrushOf(0xff8e9e);
 
-        Title = "CursorDrift v0.3.0";
+        Title = "CursorDrift v0.3.1";
         Width = 372;
         Height = 510;
         ResizeMode = ResizeMode.NoResize;
@@ -66,7 +66,7 @@ internal sealed class SettingsWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "v0.3.0 · 物理光标控制",
+            Text = "v0.3.1 · 物理光标控制",
             FontSize = 11.5,
             Foreground = muted,
             Margin = new Thickness(0, 2, 0, 0)
@@ -243,10 +243,13 @@ internal sealed class SettingsWindow : Window
         try
         {
             HighlightPreset(snap.ActivePreset);
+            _pinballCheck.Content = snap.WindowPinballHotkey is { } pinballKey
+                ? $"窗口弹珠台 Window Pinball ({pinballKey})"
+                : "窗口弹珠台 Window Pinball (托盘/面板)";
             _pinballCheck.IsChecked = snap.WindowPinball;
             _muteCheck.IsChecked = snap.AudioMuted;
             _pauseCheck.IsChecked = !snap.Active;
-            _wellStatus.Text = $"当前黑洞: {snap.WellCount} / {GravityWellField.MaxWells} (Ctrl+Alt+G)";
+            _wellStatus.Text = $"当前黑洞: {snap.WellCount} / {GravityWellField.MaxWells} ({snap.GravityWellHotkey ?? "托盘/面板"})";
             if (includeSliders || (targetChanged && !dragging))
             {
                 ApplySliders(snap.TargetSettings);

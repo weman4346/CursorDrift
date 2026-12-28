@@ -15,7 +15,9 @@ internal readonly record struct AppStatusSnapshot(
     int WellCount,
     bool AudioMuted,
     PhysicsSettings CurrentSettings,
-    PhysicsSettings TargetSettings);
+    PhysicsSettings TargetSettings,
+    string? WindowPinballHotkey = null,
+    string? GravityWellHotkey = null);
 
 internal sealed class InputManager
 {
@@ -23,15 +25,18 @@ internal sealed class InputManager
     private const int BrakeId = 1, ToggleId = 2, IceId = 3, SpringId = 4, GravityId = 5,
         WindowPinballId = 6, GravityWellId = 7;
     private const int StallLimitMs = 750;
-    private static readonly (int Id, int Key)[] Shortcuts =
+    private static readonly (int Id, int Key)[] RequiredShortcuts =
     [
         (BrakeId, VK_ESCAPE),
         (ToggleId, '0'),
         (IceId, '1'),
         (SpringId, '2'),
-        (GravityId, '3'),
-        (WindowPinballId, 'W'),
-        (GravityWellId, 'G')
+        (GravityId, '3')
+    ];
+    private static readonly (int Id, int[] Keys)[] OptionalShortcuts =
+    [
+        (WindowPinballId, ['W', 'P']),
+        (GravityWellId, ['G', 'B'])
     ];
 
     // LL hooks are delivered on the installing thread. Keep delegates rooted
@@ -52,6 +57,8 @@ internal sealed class InputManager
     private volatile int _kindValue = (int)ModeKind.IceDrift;
     private volatile int _activePresetValue = -1;
     private volatile bool _windowPinball;
+    private volatile string? _pinballHotkey;
+    private volatile string? _wellHotkey;
     private MouseStreamGuard _stream;
 
     internal InputManager(
@@ -142,7 +149,9 @@ internal sealed class InputManager
         _engine.Wells.Length,
         AudioMuted,
         _engine.CurrentSettings,
-        _engine.TargetSettings);
+        _engine.TargetSettings,
+        _pinballHotkey,
+        _wellHotkey);
 
     internal void PostTogglePause() => PostCommand(() => Shortcut(ToggleId));
     internal void PostSetMode(ModeKind kind) => PostCommand(() => SetMode(kind));
@@ -205,7 +214,7 @@ internal sealed class InputManager
         });
         source.AddHook(WindowProc);
         _window = source.Handle;
-        int registered = 0;
+        var registeredIds = new List<int>(RequiredShortcuts.Length + OptionalShortcuts.Length);
         bool rawRegistered = false;
         var heartbeat = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(100) };
         heartbeat.Tick += (_, _) =>
@@ -218,11 +227,24 @@ internal sealed class InputManager
         try
         {
             if (_engine.Stopped || _devices.BrakeHeld()) return;
-            foreach (var (id, key) in Shortcuts)
+            foreach (var (id, key) in RequiredShortcuts)
             {
                 if (!_devices.RegisterShortcut(_window, id, key))
                     throw Error($"无法注册 Ctrl+Alt+{(key == VK_ESCAPE ? "Esc" : ((char)key).ToString())}，请检查快捷键冲突");
-                registered++;
+                registeredIds.Add(id);
+            }
+            foreach (var (id, keys) in OptionalShortcuts)
+            {
+                string? bound = null;
+                foreach (int key in keys)
+                {
+                    if (!_devices.RegisterShortcut(_window, id, key)) continue;
+                    registeredIds.Add(id);
+                    bound = $"Ctrl+Alt+{(char)key}";
+                    break;
+                }
+                if (id == WindowPinballId) _pinballHotkey = bound;
+                else if (id == GravityWellId) _wellHotkey = bound;
             }
             rawRegistered = _devices.RegisterMouse(_window);
             if (!rawRegistered) throw Error("无法注册 Raw Input 鼠标");
@@ -240,7 +262,9 @@ internal sealed class InputManager
             Stop();
             heartbeat.Stop();
             if (rawRegistered) _devices.RegisterMouse(0);
-            for (int i = 0; i < registered; i++) _devices.UnregisterShortcut(_window, Shortcuts[i].Id);
+            foreach (int id in registeredIds) _devices.UnregisterShortcut(_window, id);
+            _pinballHotkey = null;
+            _wellHotkey = null;
             _window = 0;
             source.RemoveHook(WindowProc);
             _owner = null;

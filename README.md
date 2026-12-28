@@ -55,7 +55,8 @@ Add tactile physics to your Windows cursor — fling it across monitors, bounce 
 | `Ctrl + Alt + W` | 开启或关闭**窗口弹珠台**（Window Pinball） |
 | `Ctrl + Alt + G` | 放置 / 移除**微型黑洞**（最多 3 颗，满 3 颗再按清空） |
 
-> 提示：透明覆盖层始终点击穿透，鼠标点击与滚轮仍作用于当前光标位置。需要精细操作时，请先按 `Ctrl + Alt + 0` 暂停。
+> 提示：透明覆盖层始终点击穿透，鼠标点击与滚轮仍作用于当前光标位置。需要精细操作时，请先按 `Ctrl + Alt + 0` 暂停。  
+> 若 `Ctrl + Alt + W`（常见于微信）或 `Ctrl + Alt + G` 已被其他软件占用，程序会自动回退到 `Ctrl + Alt + P` / `Ctrl + Alt + B`；若均被占用，则优雅降级为仅通过托盘菜单与设置面板切换，不影响正常启动。
 
 ### 安全与输入架构
 
@@ -119,6 +120,8 @@ Download and run `CursorDrift-win-x64.exe` on Windows 10/11 x64 (self-contained,
 | `Ctrl + Alt + 3` | **Gravity Bounce** mode |
 | `Ctrl + Alt + W` | Toggle **Window Pinball** obstacle collisions |
 | `Ctrl + Alt + G` | Place / remove **Gravity Well** (max 3; 4th press clears all) |
+
+> If `Ctrl + Alt + W` (e.g. WeChat) or `Ctrl + Alt + G` is already occupied by another app, CursorDrift automatically falls back to `Ctrl + Alt + P` / `Ctrl + Alt + B`, or gracefully degrades to the System Tray / Settings Panel without failing to start.
 
 ### Build & Test
 
