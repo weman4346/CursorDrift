@@ -11,7 +11,7 @@ internal static class NativeMethods
     internal const int WM_MOUSEMOVE = 0x0200, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
     internal const int WH_MOUSE_LL = 14, WH_KEYBOARD_LL = 13;
     internal const int VK_F12 = 0x7B, VK_ESCAPE = 0x1B, VK_CONTROL = 0x11, VK_MENU = 0x12;
-    internal const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
+    internal const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, MOD_NOREPEAT = 0x4000;
     internal const uint LLMHF_INJECTED = 1, LLMHF_LOWER_IL_INJECTED = 2;
     internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
     internal const int GWL_STYLE = -16, GWL_EXSTYLE = -20;

@@ -10,7 +10,7 @@ namespace CursorDrift.Physics;
 // component for the burst.
 internal readonly record struct MotionSample(double Time, Vector2 From, Vector2 To,
     Vector2 Velocity, Vector2? Anchor, Vector2 Inward,
-    Vector2 EdgeStart = default, Vector2 EdgeEnd = default)
+    Vector2 EdgeStart = default, Vector2 EdgeEnd = default, long WindowId = 0)
 {
     internal float Speed => Velocity.Length();
     internal float ImpactSpeed => -Vector2.Dot(Velocity, Inward);
@@ -34,7 +34,7 @@ internal sealed class MotionTrace
         Kind = kind;
         Bounds = bounds;
         _last = start;
-        OnImpact = hit => Write(hit.Position, hit.Incoming, null, hit.Inward, hit.EdgeStart, hit.EdgeEnd);
+        OnImpact = hit => Write(hit.Position, hit.Incoming, null, hit.Inward, hit.EdgeStart, hit.EdgeEnd, hit.WindowId);
     }
 
     internal static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
@@ -51,9 +51,9 @@ internal sealed class MotionTrace
     }
 
     private void Write(Vector2 to, Vector2 velocity, Vector2? anchor, Vector2 inward,
-        Vector2 edgeStart = default, Vector2 edgeEnd = default)
+        Vector2 edgeStart = default, Vector2 edgeEnd = default, long windowId = 0)
     {
-        _path.Writer.TryWrite(new(_time, _last, to, velocity, anchor, inward, edgeStart, edgeEnd));
+        _path.Writer.TryWrite(new(_time, _last, to, velocity, anchor, inward, edgeStart, edgeEnd, windowId));
         _last = to;
         _lastAnchor = anchor;
     }

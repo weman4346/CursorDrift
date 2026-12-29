@@ -15,7 +15,8 @@ internal static class InputManagerTests
     {
         ShortcutConflict, RawFailure, MouseHookFailure, ReleaseFailure, OutputFailure,
         F12, Backup, PauseResume, RelativeInput, StalledPump,
-        WindowPinballToggle, GravityWellToggle, PinballFallback, OptionalShortcutsAllConflict
+        WindowPinballToggle, GravityWellToggle, PinballFallback, OptionalShortcutsAllConflict,
+        GravityWellAltPolarity
     }
 
     public static void Run()
@@ -49,7 +50,7 @@ internal static class InputManagerTests
     {
         private readonly Stopwatch _watch = Stopwatch.StartNew();
         private readonly ConcurrentDictionary<nint, HookProc> _hooks = new();
-        private readonly Dictionary<int, int> _shortcuts = new();
+        private readonly Dictionary<(int Key, uint Mods), int> _shortcuts = new();
         private readonly ManualResetEventSlim _released = new();
         private nint _target;
         private int _activations, _installed, _releaseAttempts, _writes;
@@ -58,12 +59,12 @@ internal static class InputManagerTests
 
         public bool BrakeHeld() => _timedOut = _watch.Elapsed.TotalSeconds > 5;
 
-        public bool RegisterShortcut(nint hwnd, int id, int key)
+        public bool RegisterShortcut(nint hwnd, int id, int key, uint extraModifiers = 0)
         {
             if (scenario == Scenario.ShortcutConflict && key == '2') return false;
             if (scenario == Scenario.PinballFallback && key == 'W') return false;
             if (scenario == Scenario.OptionalShortcutsAllConflict && key is 'W' or 'P' or 'G' or 'B') return false;
-            _shortcuts.Add(key, id);
+            _shortcuts.Add((key, extraModifiers), id);
             return true;
         }
 
@@ -125,15 +126,22 @@ internal static class InputManagerTests
                         PostShortcut(VK_ESCAPE);
                         break;
                     case Scenario.PinballFallback:
-                        Check.True(!_shortcuts.ContainsKey('W') && _shortcuts.ContainsKey('P'),
+                        Check.True(!_shortcuts.ContainsKey(('W', 0)) && _shortcuts.ContainsKey(('P', 0)),
                             "Pinball hotkey falls back from W to P");
                         PostShortcut('P');
                         PostShortcut(VK_ESCAPE);
                         break;
                     case Scenario.OptionalShortcutsAllConflict:
-                        Check.True(!_shortcuts.ContainsKey('W') && !_shortcuts.ContainsKey('P') &&
-                            !_shortcuts.ContainsKey('G') && !_shortcuts.ContainsKey('B'),
+                        Check.True(!_shortcuts.ContainsKey(('W', 0)) && !_shortcuts.ContainsKey(('P', 0)) &&
+                            !_shortcuts.ContainsKey(('G', 0)) && !_shortcuts.ContainsKey(('B', 0)) &&
+                            !_shortcuts.ContainsKey(('G', MOD_SHIFT)) && !_shortcuts.ContainsKey(('B', MOD_SHIFT)),
                             "All optional shortcuts skipped cleanly on conflict");
+                        PostShortcut(VK_ESCAPE);
+                        break;
+                    case Scenario.GravityWellAltPolarity:
+                        Check.True(_shortcuts.ContainsKey(('G', MOD_SHIFT)),
+                            "Shift inverted gravity well shortcut registered");
+                        PostShortcut('G', MOD_SHIFT);
                         PostShortcut(VK_ESCAPE);
                         break;
                     default: PostMessage(_target, WM_INPUT, 1, 0); break;
@@ -142,7 +150,7 @@ internal static class InputManagerTests
             return new(-100, 300);
         }
 
-        private void PostShortcut(int key) => PostMessage(_target, WM_HOTKEY, _shortcuts[key], 0);
+        private void PostShortcut(int key, uint mods = 0) => PostMessage(_target, WM_HOTKEY, _shortcuts[(key, mods)], 0);
 
         public bool ReadMouse(nint handle, out RawMousePacket packet)
         {
@@ -193,6 +201,7 @@ internal static class InputManagerTests
                 Scenario.GravityWellToggle => _droppedMouse && _writes == 0,
                 Scenario.PinballFallback => _droppedMouse && _writes == 0,
                 Scenario.OptionalShortcutsAllConflict => _droppedMouse && _writes == 0,
+                Scenario.GravityWellAltPolarity => _droppedMouse && _writes == 0,
                 _ => false
             }, $"{scenario}: expected safety or movement behavior");
         }

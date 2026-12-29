@@ -24,6 +24,8 @@ internal sealed class SettingsWindow : Window
     private readonly CheckBox _pinballCheck;
     private readonly CheckBox _muteCheck;
     private readonly CheckBox _pauseCheck;
+    private readonly CheckBox _hudCheck;
+    private readonly CheckBox _whiteHoleCheck;
     private readonly TextBlock _wellStatus;
     private readonly DispatcherTimer _syncTimer;
     private PhysicsSettings _lastSyncedTarget;
@@ -43,9 +45,9 @@ internal sealed class SettingsWindow : Window
         var dangerBg = BrushOf(0x3a1d24);
         var dangerFg = BrushOf(0xff8e9e);
 
-        Title = "CursorDrift v0.3.1";
+        Title = "CursorDrift v0.4.0";
         Width = 372;
-        Height = 510;
+        Height = 605;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = bg;
@@ -66,7 +68,7 @@ internal sealed class SettingsWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "v0.3.1 · 物理光标控制",
+            Text = "v0.4.0 · 物理光标控制",
             FontSize = 11.5,
             Foreground = muted,
             Margin = new Thickness(0, 2, 0, 0)
@@ -135,7 +137,31 @@ internal sealed class SettingsWindow : Window
 
         // Parameters card
         var paramPanel = new StackPanel();
-        paramPanel.Children.Add(SectionLabel("物理参数 Physics", muted));
+        var paramHeader = new DockPanel();
+        var paramTitle = SectionLabel("物理参数 Physics", muted);
+        DockPanel.SetDock(paramTitle, Dock.Left);
+        paramHeader.Children.Add(paramTitle);
+        var resetBtn = new Button
+        {
+            Content = "恢复默认参数",
+            FontSize = 10.5,
+            Padding = new Thickness(8, 2, 8, 2),
+            Background = BrushOf(0x212a3e),
+            Foreground = muted,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        resetBtn.Click += (_, _) =>
+        {
+            _input.PostResetDefaults();
+            _lastSyncedTarget = PhysicsSettings.Default;
+            ApplySliders(PhysicsSettings.Default);
+            HighlightPreset(null);
+        };
+        DockPanel.SetDock(resetBtn, Dock.Right);
+        paramHeader.Children.Add(resetBtn);
+        paramPanel.Children.Add(paramHeader);
         (_frictionSlider, _frictionValue) = AddSlider(paramPanel, "摩擦 Friction (1/s)", 0, 10, 0.05, muted, fg, accent);
         (_elasticitySlider, _elasticityValue) = AddSlider(paramPanel, "弹性 Elasticity", 0, 1, 0.01, muted, fg, accent);
         (_stiffnessSlider, _stiffnessValue) = AddSlider(paramPanel, "弹簧刚度 Stiffness", 40, 1200, 5, muted, fg, accent);
@@ -145,25 +171,29 @@ internal sealed class SettingsWindow : Window
         var togglePanel = new StackPanel();
         togglePanel.Children.Add(SectionLabel("开关 Options", muted));
         _pinballCheck = MakeCheck("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", fg);
+        _hudCheck = MakeCheck("极简互动反馈 Combo / ORBIT", fg);
         _muteCheck = MakeCheck("静音 Mute Sound", fg);
         _pauseCheck = MakeCheck("暂停物理 Pause Physics (Ctrl+Alt+0)", fg);
 
         _pinballCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleWindowPinball(); };
+        _hudCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleHudFeedback(); };
         _muteCheck.Click += (_, _) => { if (!_syncing) _input.ToggleMute(); };
         _pauseCheck.Click += (_, _) => { if (!_syncing) _input.PostTogglePause(); };
 
         togglePanel.Children.Add(_pinballCheck);
+        togglePanel.Children.Add(_hudCheck);
         togglePanel.Children.Add(_muteCheck);
         togglePanel.Children.Add(_pauseCheck);
         root.Children.Add(Card(togglePanel, card, border));
 
         // Gravity wells card
+        var wellCard = new StackPanel();
         var wellPanel = new DockPanel();
         var wellText = new StackPanel();
-        wellText.Children.Add(SectionLabel("微型黑洞 Gravity Wells", muted));
+        wellText.Children.Add(SectionLabel("微型黑洞 / 白洞 Gravity Wells", muted));
         _wellStatus = new TextBlock
         {
-            Text = "当前黑洞: 0 / 3 (Ctrl+Alt+G)",
+            Text = "当前力场: 0 / 3 (Ctrl+Alt+G)",
             FontSize = 12,
             Foreground = fg,
             Margin = new Thickness(0, 4, 0, 0)
@@ -186,7 +216,12 @@ internal sealed class SettingsWindow : Window
         clearBtn.Click += (_, _) => _input.PostClearGravityWells();
         DockPanel.SetDock(clearBtn, Dock.Right);
         wellPanel.Children.Add(clearBtn);
-        root.Children.Add(Card(wellPanel, card, border));
+        wellCard.Children.Add(wellPanel);
+
+        _whiteHoleCheck = MakeCheck("白洞斥力模式 White Hole (按住 Shift 放置反向)", fg);
+        _whiteHoleCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleWellPolarity(); };
+        wellCard.Children.Add(_whiteHoleCheck);
+        root.Children.Add(Card(wellCard, card, border));
 
         Content = root;
 
@@ -247,9 +282,14 @@ internal sealed class SettingsWindow : Window
                 ? $"窗口弹珠台 Window Pinball ({pinballKey})"
                 : "窗口弹珠台 Window Pinball (托盘/面板)";
             _pinballCheck.IsChecked = snap.WindowPinball;
+            _hudCheck.IsChecked = snap.HudFeedbackEnabled;
             _muteCheck.IsChecked = snap.AudioMuted;
             _pauseCheck.IsChecked = !snap.Active;
-            _wellStatus.Text = $"当前黑洞: {snap.WellCount} / {GravityWellField.MaxWells} ({snap.GravityWellHotkey ?? "托盘/面板"})";
+            _whiteHoleCheck.IsChecked = snap.WellPolarity == WellPolarity.WhiteHole;
+            _whiteHoleCheck.Content = snap.GravityWellAltHotkey is { } altKey
+                ? $"白洞斥力模式 White Hole ({altKey} 反向)"
+                : "白洞斥力模式 White Hole (Shift+热键反向)";
+            _wellStatus.Text = $"当前力场: {snap.WellCount} / {GravityWellField.MaxWells} ({snap.GravityWellHotkey ?? "托盘/面板"})";
             if (includeSliders || (targetChanged && !dragging))
             {
                 ApplySliders(snap.TargetSettings);

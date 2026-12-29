@@ -19,7 +19,8 @@ internal static class WindowCollider
         bool HitX,
         bool HitY,
         Vector2 EdgeStart,
-        Vector2 EdgeEnd);
+        Vector2 EdgeEnd,
+        long WindowId);
 
     internal static Vector2 Move(
         MonitorBounds bounds,
@@ -82,7 +83,7 @@ internal static class WindowCollider
             }
 
             position = bounds.Clamp(bestHit.Position);
-            onImpact?.Invoke(new WallImpact(position, bestHit.Normal, velocity, bestHit.EdgeStart, bestHit.EdgeEnd));
+            onImpact?.Invoke(new WallImpact(position, bestHit.Normal, velocity, bestHit.EdgeStart, bestHit.EdgeEnd, bestHit.WindowId));
 
             var obsScale = new Vector2(bestHit.HitX ? rebound : 1f, bestHit.HitY ? rebound : 1f);
             velocity *= obsScale;
@@ -248,7 +249,7 @@ internal static class WindowCollider
             }
 
             found = true;
-            bestHit = new ObstacleHit(t, hitPos, normal, hitX, hitY, edgeStart, edgeEnd);
+            bestHit = new ObstacleHit(t, hitPos, normal, hitX, hitY, edgeStart, edgeEnd, obs.Identity);
         }
 
         return found;

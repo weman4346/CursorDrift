@@ -27,16 +27,22 @@ internal sealed class OverlayHost : IDisposable
 {
     private readonly Func<MotionTrace?> _read;
     private readonly Func<GravityWell[]>? _readWells;
+    private readonly Func<bool>? _readHudEnabled;
     private readonly Action<Exception> _fail;
     private readonly TaskCompletionSource<DispatcherFrame> _ready =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread _thread;
     private volatile bool _stopping;
 
-    internal OverlayHost(Func<MotionTrace?> read, Action<Exception> fail, Func<GravityWell[]>? readWells = null)
+    internal OverlayHost(
+        Func<MotionTrace?> read,
+        Action<Exception> fail,
+        Func<GravityWell[]>? readWells = null,
+        Func<bool>? readHudEnabled = null)
     {
         _read = read;
         _readWells = readWells;
+        _readHudEnabled = readHudEnabled;
         _fail = fail;
         _thread = new Thread(Run) { IsBackground = true, Name = "CursorDrift overlay" };
         _thread.SetApartmentState(ApartmentState.STA);
@@ -53,7 +59,7 @@ internal sealed class OverlayHost : IDisposable
         try
         {
             var frame = new DispatcherFrame();
-            using var renderer = new OverlayRenderer(_read, _readWells);
+            using var renderer = new OverlayRenderer(_read, _readWells, _readHudEnabled);
             _ready.SetResult(frame);
             if (!_stopping) Dispatcher.PushFrame(frame);
             if (!_stopping) _fail(new InvalidOperationException("覆盖层消息循环意外退出。"));
@@ -78,6 +84,7 @@ internal sealed class OverlayRenderer : IDisposable
 {
     private readonly Func<MotionTrace?> _read;
     private readonly Func<GravityWell[]>? _readWells;
+    private readonly Func<bool>? _readHudEnabled;
     private readonly List<OverlaySurface> _surfaces = new();
     private readonly DrawingGroup _drawing = new();
     private readonly EffectScene _scene = new();
@@ -90,10 +97,14 @@ internal sealed class OverlayRenderer : IDisposable
     private volatile bool _disposed;
     private bool _drawn;
 
-    internal OverlayRenderer(Func<MotionTrace?> read, Func<GravityWell[]>? readWells = null)
+    internal OverlayRenderer(
+        Func<MotionTrace?> read,
+        Func<GravityWell[]>? readWells = null,
+        Func<bool>? readHudEnabled = null)
     {
         _read = read;
         _readWells = readWells;
+        _readHudEnabled = readHudEnabled;
         _tick = Tick;
         try
         {
@@ -146,7 +157,7 @@ internal sealed class OverlayRenderer : IDisposable
 
         var trace = _read();
         if (trace is not null) SetLayout(trace.Bounds);
-        _scene.Update(trace, now, _readWells?.Invoke());
+        _scene.Update(trace, now, _readWells?.Invoke(), _readHudEnabled?.Invoke() ?? true);
         if (!_drawn && !_scene.Visible) return;
         _drawn = _scene.Visible;
 

@@ -15,14 +15,19 @@ internal static class Program
         if (args.Length != 0)
             return args is ["--check"] ? CheckDesktop() : 2;
 
+        using var configStore = new UserConfigStore();
         using var windows = new WindowColliderSource();
         using var audio = new ImpactAudioPlayer();
-        var input = new InputManager(new Win32Input(), windows, audio);
+        var input = new InputManager(new Win32Input(), windows, audio, configStore);
         AppDomain.CurrentDomain.UnhandledException += (_, _) => input.Stop();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => input.Stop();
         try
         {
-            using var overlay = new OverlayHost(() => input.Trace, input.Fail, () => input.Wells);
+            using var overlay = new OverlayHost(
+                () => input.Trace,
+                input.Fail,
+                () => input.Wells,
+                () => input.HudFeedbackEnabled);
             overlay.Start();
             using var tray = new TrayHost(input);
             tray.Start();

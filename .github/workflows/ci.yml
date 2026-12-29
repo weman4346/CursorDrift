@@ -23,3 +23,9 @@ jobs:
 
       - name: Run tests
         run: dotnet test CursorDrift.sln -c Release --no-build
+
+      - name: Self-check overlay and DPI
+        shell: pwsh
+        run: |
+          $p = Start-Process .\src\CursorDrift\bin\Release\net8.0-windows\CursorDrift.exe -ArgumentList '--check' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Self-check failed with exit code $($p.ExitCode)" }

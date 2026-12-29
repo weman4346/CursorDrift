@@ -2,10 +2,23 @@ using System.Numerics;
 
 namespace CursorDrift.Physics;
 
-internal readonly record struct GravityWell(Vector2 Position, double BirthTime);
+internal enum WellPolarity
+{
+    BlackHole = 1,
+    WhiteHole = -1
+}
 
-// Plummer-softened inverse-square attraction with smooth outer taper and strict
-// acceleration clamping so r -> 0 never explodes numerically.
+internal readonly record struct GravityWell(
+    Vector2 Position,
+    double BirthTime,
+    WellPolarity Polarity = WellPolarity.BlackHole,
+    int Id = 0)
+{
+    internal bool IsRepulsive => Polarity == WellPolarity.WhiteHole;
+}
+
+// Plummer-softened inverse-square force (attractive Black Hole / repulsive White Hole)
+// with smooth outer taper and strict acceleration clamping so r -> 0 never explodes.
 internal static class GravityWellField
 {
     internal const int MaxWells = 3;
@@ -42,7 +55,8 @@ internal static class GravityWellField
             float denom = MathF.Pow(rSq + softeningSq, 1.5f);
             if (denom <= 0f || !float.IsFinite(denom)) continue;
 
-            total += toWell * (Strength * taper / denom);
+            float sign = well.IsRepulsive ? -1f : 1f;
+            total += toWell * (sign * Strength * taper / denom);
         }
 
         if (!float.IsFinite(total.X) || !float.IsFinite(total.Y))

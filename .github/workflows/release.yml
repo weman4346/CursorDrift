@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build (Release)
+        run: dotnet build CursorDrift.sln -c Release
+
+      - name: Run tests
+        run: dotnet test CursorDrift.sln -c Release --no-build
+
+      - name: Publish single-file win-x64
+        run: dotnet publish src/CursorDrift/CursorDrift.csproj -c Release -p:PublishProfile=win-x64 -o artifacts/publish/win-x64
+
+      - name: Stage release artifacts and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/release | Out-Null
+          Copy-Item -Force artifacts/publish/win-x64/CursorDrift.exe artifacts/release/CursorDrift-win-x64.exe
+          Copy-Item -Force LICENSE artifacts/release/LICENSE.txt
+
+          $p = Start-Process .\artifacts\release\CursorDrift-win-x64.exe -ArgumentList '--check' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Published binary self-check failed with exit code $($p.ExitCode)" }
+
+          $hExe = (Get-FileHash artifacts/release/CursorDrift-win-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hLic = (Get-FileHash artifacts/release/LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = "$hExe  CursorDrift-win-x64.exe`n$hLic  LICENSE.txt`n"
+          [System.IO.File]::WriteAllText((Join-Path $PWD "artifacts/release/SHA256SUMS.txt"), $sums, (New-Object System.Text.UTF8Encoding($false)))
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            artifacts/release/CursorDrift-win-x64.exe `
+            artifacts/release/LICENSE.txt `
+            artifacts/release/SHA256SUMS.txt `
+            --title "CursorDrift $env:GITHUB_REF_NAME" `
+            --generate-notes

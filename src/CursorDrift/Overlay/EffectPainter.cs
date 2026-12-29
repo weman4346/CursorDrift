@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Media;
@@ -28,6 +29,16 @@ internal static class EffectPainter
     private static readonly Pen WellPhotonRing = Stroke(0xf2e6ff, 0.86, 1.1);
     private static readonly Pen WellArcOuter = Stroke(0xa88cff, 0.60, 1.5);
     private static readonly Pen WellArcInner = Stroke(0x5be0ff, 0.40, 1.1);
+    private static readonly Brush WhiteHalo = Halo(0xffd27d, 0xff7b29);
+    private static readonly Brush WhiteCore = Solid(0xfff8e8, 0.92);
+    private static readonly Pen WhiteRim = Stroke(0xffd68a, 0.90, 1.4);
+    private static readonly Pen WhiteWave = Stroke(0xffca7a, 0.56, 1.2);
+    private static readonly Pen OrbitRing = Stroke(0x7beeff, 0.72, 1.3);
+    private static readonly Brush OrbitLabel = Solid(0xe6f8ff, 0.90);
+    private static readonly Brush ComboText = Solid(0xdcf8ff, 0.95);
+    private static readonly Brush ComboPill = Solid(0x111728, 0.58);
+    private static readonly Pen ComboBorder = Stroke(0x41e7ff, 0.52, 0.9);
+    private static readonly Typeface HudTypeface = new("Consolas");
     private static readonly Pen[] EdgeRim = Ramp(t => Stroke(0x5de8ff, t * 0.24, 1.6));
     private static readonly Pen[] EdgeGlow = Ramp(t => Stroke(0x41e7ff, t * 0.46, 5.5 + 3.5 * t));
     private static readonly Pen[] EdgeCore = Ramp(t => Stroke(0xfff4cf, t * 0.95, 1.4 + 1.2 * t));
@@ -50,6 +61,8 @@ internal static class EffectPainter
         }
         if (scene.Anchor is { } hand) DrawWire(dc, scene.Position, hand);
         foreach (ref readonly Spark spark in scene.Sparks) DrawSpark(dc, spark, now);
+        foreach (ref readonly OrbitCue cue in scene.OrbitCues) DrawOrbitCue(dc, cue, now);
+        if (scene.TryGetCombo(now, out var combo)) DrawComboBadge(dc, combo);
     }
 
     private static void DrawGravityWell(DrawingContext dc, in GravityWell well, double now)
@@ -59,6 +72,23 @@ internal static class EffectPainter
         double scale = 0.25 + 0.75 * (1.0 - Math.Pow(1.0 - birth, 3.0));
         double angle = age * 46.0;
         Point center = PointAt(well.Position);
+
+        if (well.IsRepulsive)
+        {
+            dc.PushOpacity(0.28 + 0.72 * birth);
+            dc.DrawEllipse(WhiteHalo, null, center, 44 * scale, 44 * scale);
+            for (int k = 0; k < 2; k++)
+            {
+                double phase = (age * 0.85 + k * 0.5) % 1.0;
+                double r = (10.0 + 30.0 * phase) * scale;
+                dc.PushOpacity((1.0 - phase) * 0.65);
+                dc.DrawEllipse(null, WhiteWave, center, r, r);
+                dc.Pop();
+            }
+            dc.DrawEllipse(WhiteCore, WhiteRim, center, 9.0 * scale, 9.0 * scale);
+            dc.Pop();
+            return;
+        }
 
         dc.PushOpacity(0.30 + 0.70 * birth);
         dc.DrawEllipse(WellHalo, null, center, 44 * scale, 44 * scale);
@@ -80,6 +110,35 @@ internal static class EffectPainter
         }
 
         dc.DrawEllipse(WellCore, WellPhotonRing, center, 9.5 * scale, 9.5 * scale);
+        dc.Pop();
+    }
+
+    private static void DrawOrbitCue(DrawingContext dc, in OrbitCue cue, double now)
+    {
+        double t = Math.Clamp((now - cue.Birth) / cue.Lifetime, 0.0, 1.0);
+        double fade = (1.0 - t) * (1.0 - t);
+        if (fade <= 0.01) return;
+
+        Point center = PointAt(cue.Position);
+        double radius = 14.0 + 22.0 * (1.0 - (1.0 - t) * (1.0 - t));
+        dc.PushOpacity(0.72 * fade);
+        dc.DrawEllipse(null, OrbitRing, center, radius, radius);
+        var label = new FormattedText("ORBIT", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            HudTypeface, 10, OrbitLabel, 1);
+        dc.DrawText(label, new Point(center.X - label.Width * 0.5, center.Y - radius - label.Height - 2));
+        dc.Pop();
+    }
+
+    private static void DrawComboBadge(DrawingContext dc, in ComboBadge badge)
+    {
+        var text = new FormattedText($"x{badge.Count}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            HudTypeface, 13 * badge.Scale, ComboText, 1);
+        double x = badge.Anchor.X + 12;
+        double y = badge.Anchor.Y - 26;
+        var rect = new Rect(x - 6, y - 2, text.Width + 12, text.Height + 4);
+        dc.PushOpacity(badge.Opacity);
+        dc.DrawRoundedRectangle(ComboPill, ComboBorder, rect, 6, 6);
+        dc.DrawText(text, new Point(x, y));
         dc.Pop();
     }
 

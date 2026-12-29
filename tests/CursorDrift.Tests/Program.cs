@@ -27,6 +27,7 @@ internal static class Program
             WindowColliderTests.Run();
             GravityWellTests.Run();
             PresetAndAudioTests.Run();
+            UserConfigTests.Run();
             Console.WriteLine($"PASS ({Check.Count:N0} checks)");
             return 0;
         }

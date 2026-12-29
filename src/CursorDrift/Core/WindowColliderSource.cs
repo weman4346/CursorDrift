@@ -4,11 +4,12 @@ using static CursorDrift.Core.NativeMethods;
 
 namespace CursorDrift.Core;
 
-internal readonly record struct WindowRect(int Left, int Top, int Right, int Bottom)
+internal readonly record struct WindowRect(int Left, int Top, int Right, int Bottom, nint Handle = 0)
 {
     internal int Width => Right - Left;
     internal int Height => Bottom - Top;
     internal bool IsEmpty => Right <= Left || Bottom <= Top;
+    internal long Identity => Handle != 0 ? (long)Handle : HashCode.Combine(Left, Top, Right, Bottom);
     internal bool ContainsInterior(Vector2 p) =>
         p.X > Left && p.X < Right && p.Y > Top && p.Y < Bottom;
 }
@@ -130,7 +131,7 @@ internal sealed class WindowColliderSource : IDisposable
                         exStyle,
                         cloaked,
                         className,
-                        new WindowRect(rect.Left, rect.Top, rect.Right, rect.Bottom));
+                        new WindowRect(rect.Left, rect.Top, rect.Right, rect.Bottom, hwnd));
 
                     if (WindowFilter.ShouldInclude(candidate, _selfPid))
                         list.Add(candidate.Bounds);

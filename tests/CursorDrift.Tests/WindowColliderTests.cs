@@ -19,6 +19,7 @@ internal static class WindowColliderTests
         FilterRules();
         FloorSupportAndPinballEdgeOverlay();
         GravityBounceSettlesOnWindowTopWithoutJitter();
+        PinballComboAndHudToggle();
         RandomizedStress();
     }
 
@@ -214,6 +215,54 @@ internal static class WindowColliderTests
             Check.True(ball.Velocity == Vector2.Zero && impacts.Count == 0,
                 "Pinball stays at rest on window top without jitter");
         }
+    }
+
+    private static void PinballComboAndHudToggle()
+    {
+        var tracker = new PinballComboTracker();
+        tracker.RecordWindowHit(101, new(100, 100), 1.0);
+        Check.True(!tracker.TryGetBadge(1.1, out _), "Single window hit shows no combo badge");
+
+        // Same window repeated does not increment.
+        tracker.RecordWindowHit(101, new(100, 120), 1.4);
+        Check.True(!tracker.TryGetBadge(1.5, out _), "Same window hit does not increment combo");
+
+        // Different windows increment x2 -> x3.
+        tracker.RecordWindowHit(202, new(300, 150), 1.8);
+        Check.True(tracker.TryGetBadge(2.0, out var c2) && c2.Count == 2 && c2.Opacity > 0.5f,
+            "Two distinct windows show x2 combo");
+        tracker.RecordWindowHit(303, new(450, 220), 2.5);
+        Check.True(tracker.TryGetBadge(3.0, out var c3) && c3.Count == 3,
+            "Three distinct windows show x3 combo");
+
+        // Fades after 2s and expires at 2.45s.
+        Check.True(tracker.TryGetBadge(4.7, out var fading) && fading.Opacity > 0f && fading.Opacity < PinballComboTracker.MaxOpacity,
+            "Combo fades cleanly after 2s hold");
+        Check.True(!tracker.TryGetBadge(5.0, out _), "Combo expires after hold + fade");
+
+        // New hit after timeout restarts from 1.
+        tracker.RecordWindowHit(404, new(200, 200), 6.0);
+        Check.True(!tracker.TryGetBadge(6.1, out _), "Combo restarts after timeout");
+
+        // EffectScene respects hudEnabled flag and rasterizes combo badge when enabled.
+        var trace = new MotionTrace(ModeKind.IceDrift, Box, new(150, 200));
+        trace.BeginStep(1.2);
+        trace.OnImpact(new WallImpact(new(200, 200), -Vector2.UnitY, new(0, 1400), new(100, 200), new(300, 200), 11));
+        trace.BeginStep(1.4);
+        trace.OnImpact(new WallImpact(new(400, 200), -Vector2.UnitY, new(0, 1400), new(320, 200), new(520, 200), 22));
+        var scene = new EffectScene(15);
+        scene.Update(trace, 1.5, hudEnabled: false);
+        Check.True(!scene.TryGetCombo(1.5, out _), "HUD disabled hides combo badge");
+        scene.Update(trace, 1.5, hudEnabled: true);
+        Check.True(scene.TryGetCombo(1.5, out var live) && live.Count == 2, "HUD enabled exposes x2 badge");
+
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen()) EffectPainter.Draw(dc, scene, 1.5);
+        var bmp = new RenderTargetBitmap(600, 300, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(visual);
+        var pixels = new int[600 * 300];
+        bmp.CopyPixels(pixels, 600 * 4, 0);
+        Check.True(pixels.Count(p => p != 0) > 100, "Combo badge renders cleanly");
     }
 
     private static void RandomizedStress()

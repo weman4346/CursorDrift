@@ -17,13 +17,16 @@ internal readonly record struct AppStatusSnapshot(
     PhysicsSettings CurrentSettings,
     PhysicsSettings TargetSettings,
     string? WindowPinballHotkey = null,
-    string? GravityWellHotkey = null);
+    string? GravityWellHotkey = null,
+    WellPolarity WellPolarity = WellPolarity.BlackHole,
+    bool HudFeedbackEnabled = true,
+    string? GravityWellAltHotkey = null);
 
 internal sealed class InputManager
 {
     private const int FrameMessage = 0x8001, StopMessage = 0x8002, CommandMessage = 0x8003;
     private const int BrakeId = 1, ToggleId = 2, IceId = 3, SpringId = 4, GravityId = 5,
-        WindowPinballId = 6, GravityWellId = 7;
+        WindowPinballId = 6, GravityWellId = 7, GravityWellAltId = 8;
     private const int StallLimitMs = 750;
     private static readonly (int Id, int Key)[] RequiredShortcuts =
     [
@@ -33,10 +36,11 @@ internal sealed class InputManager
         (SpringId, '2'),
         (GravityId, '3')
     ];
-    private static readonly (int Id, int[] Keys)[] OptionalShortcuts =
+    private static readonly (int Id, uint ExtraModifiers, int[] Keys)[] OptionalShortcuts =
     [
-        (WindowPinballId, ['W', 'P']),
-        (GravityWellId, ['G', 'B'])
+        (WindowPinballId, 0, ['W', 'P']),
+        (GravityWellId, 0, ['G', 'B']),
+        (GravityWellAltId, MOD_SHIFT, ['G', 'B'])
     ];
 
     // LL hooks are delivered on the installing thread. Keep delegates rooted
@@ -48,31 +52,54 @@ internal sealed class InputManager
     private readonly IInputDevices _devices;
     private readonly WindowColliderSource? _windows;
     private readonly ImpactAudioPlayer? _audio;
+    private readonly UserConfigStore? _configStore;
     private readonly PhysicsEngine _engine;
     private readonly ConcurrentQueue<Action> _commands = new();
+    private readonly object _configGate = new();
+    private readonly Dictionary<ModeKind, PhysicsSettings> _modeSettings = new();
     private volatile nint _window;
     private nint _mouseHook, _keyboardHook;
     private long _inputHeartbeat;
     private Exception? _failure;
     private volatile int _kindValue = (int)ModeKind.IceDrift;
     private volatile int _activePresetValue = -1;
+    private volatile int _wellPolarityValue = (int)WellPolarity.BlackHole;
     private volatile bool _windowPinball;
+    private volatile bool _hudFeedbackEnabled = true;
+    private volatile bool _fallbackMuted;
     private volatile string? _pinballHotkey;
     private volatile string? _wellHotkey;
+    private volatile string? _wellAltHotkey;
     private MouseStreamGuard _stream;
 
     internal InputManager(
         IInputDevices devices,
         WindowColliderSource? windows = null,
-        ImpactAudioPlayer? audio = null)
+        ImpactAudioPlayer? audio = null,
+        UserConfigStore? configStore = null)
     {
         _devices = devices;
         _windows = windows;
         _audio = audio;
+        _configStore = configStore;
         _engine = new PhysicsEngine(
             NotifyFrame,
             audio is null ? null : audio.Enqueue,
             windows is null ? null : () => windows.Snapshot);
+
+        var initial = (configStore?.Load() ?? UserConfig.CreateDefault()).Normalize();
+        foreach (ModeKind mode in Enum.GetValues<ModeKind>())
+            _modeSettings[mode] = initial.GetModeSettings(mode);
+
+        _kindValue = (int)initial.ActiveMode;
+        _activePresetValue = initial.ActivePreset is { } preset ? (int)preset : -1;
+        _wellPolarityValue = (int)initial.WellPolarity;
+        _windowPinball = initial.WindowPinball;
+        _hudFeedbackEnabled = initial.HudFeedbackEnabled;
+        _fallbackMuted = initial.AudioMuted;
+        if (_audio is not null) _audio.Muted = initial.AudioMuted;
+        _windows?.SetEnabled(initial.WindowPinball);
+        _engine.SetTargetSettings(_modeSettings[_kind], immediate: true);
     }
 
     private ModeKind _kind
@@ -89,6 +116,12 @@ internal sealed class InputManager
             return raw < 0 ? null : (PresetKind)raw;
         }
         set => _activePresetValue = value is { } preset ? (int)preset : -1;
+    }
+
+    private WellPolarity CurrentWellPolarity
+    {
+        get => (WellPolarity)_wellPolarityValue;
+        set => _wellPolarityValue = (int)value;
     }
 
     internal void Run()
@@ -139,7 +172,9 @@ internal sealed class InputManager
     internal GravityWell[] Wells => _engine.Wells;
     internal bool WindowPinballEnabled => _windowPinball;
     internal PresetKind? ActivePreset => ActivePresetInternal;
-    internal bool AudioMuted => _audio?.Muted ?? true;
+    internal bool AudioMuted => _audio?.Muted ?? _fallbackMuted;
+    internal WellPolarity WellPolarity => CurrentWellPolarity;
+    internal bool HudFeedbackEnabled => _hudFeedbackEnabled;
 
     internal AppStatusSnapshot Snapshot() => new(
         _engine.Active,
@@ -151,22 +186,44 @@ internal sealed class InputManager
         _engine.CurrentSettings,
         _engine.TargetSettings,
         _pinballHotkey,
-        _wellHotkey);
+        _wellHotkey,
+        CurrentWellPolarity,
+        _hudFeedbackEnabled,
+        _wellAltHotkey);
 
     internal void PostTogglePause() => PostCommand(() => Shortcut(ToggleId));
     internal void PostSetMode(ModeKind kind) => PostCommand(() => SetMode(kind));
     internal void PostApplyPreset(PresetKind preset) => PostCommand(() => ApplyPreset(preset));
     internal void PostSetSettings(PhysicsSettings settings) => PostCommand(() =>
     {
+        var clamped = ClampSettings(settings);
         ActivePresetInternal = null;
-        _engine.SetTargetSettings(settings);
+        lock (_configGate) _modeSettings[_kind] = clamped;
+        _engine.SetTargetSettings(clamped);
+        SaveConfig();
     });
-    internal void PostToggleWindowPinball() => PostCommand(() => SetWindowPinball(!_windowPinball));
-    internal void PostToggleGravityWell() => PostCommand(ToggleGravityWell);
+    internal void PostToggleWindowPinball() => PostCommand(() => SetWindowPinball(!_windowPinball, save: true));
+    internal void PostToggleGravityWell() => PostCommand(() => ToggleGravityWell(invertPolarity: false));
+    internal void PostToggleWellPolarity() => PostCommand(() =>
+    {
+        CurrentWellPolarity = CurrentWellPolarity == WellPolarity.BlackHole
+            ? WellPolarity.WhiteHole
+            : WellPolarity.BlackHole;
+        SaveConfig();
+    });
+    internal void PostToggleHudFeedback() => PostCommand(() =>
+    {
+        _hudFeedbackEnabled = !_hudFeedbackEnabled;
+        SaveConfig();
+    });
+    internal void PostResetDefaults() => PostCommand(ResetDefaults);
     internal void PostClearGravityWells() => PostCommand(() => _engine.ClearWells());
     internal void ToggleMute()
     {
-        if (_audio is not null) _audio.Muted = !_audio.Muted;
+        bool next = !AudioMuted;
+        _fallbackMuted = next;
+        if (_audio is not null) _audio.Muted = next;
+        SaveConfig();
     }
     internal void RequestExit() => Stop();
 
@@ -233,18 +290,20 @@ internal sealed class InputManager
                     throw Error($"无法注册 Ctrl+Alt+{(key == VK_ESCAPE ? "Esc" : ((char)key).ToString())}，请检查快捷键冲突");
                 registeredIds.Add(id);
             }
-            foreach (var (id, keys) in OptionalShortcuts)
+            foreach (var (id, extraMods, keys) in OptionalShortcuts)
             {
                 string? bound = null;
+                string prefix = (extraMods & MOD_SHIFT) != 0 ? "Ctrl+Alt+Shift+" : "Ctrl+Alt+";
                 foreach (int key in keys)
                 {
-                    if (!_devices.RegisterShortcut(_window, id, key)) continue;
+                    if (!_devices.RegisterShortcut(_window, id, key, extraMods)) continue;
                     registeredIds.Add(id);
-                    bound = $"Ctrl+Alt+{(char)key}";
+                    bound = $"{prefix}{(char)key}";
                     break;
                 }
                 if (id == WindowPinballId) _pinballHotkey = bound;
                 else if (id == GravityWellId) _wellHotkey = bound;
+                else if (id == GravityWellAltId) _wellAltHotkey = bound;
             }
             rawRegistered = _devices.RegisterMouse(_window);
             if (!rawRegistered) throw Error("无法注册 Raw Input 鼠标");
@@ -255,6 +314,8 @@ internal sealed class InputManager
             Interlocked.Exchange(ref _inputHeartbeat, Environment.TickCount64);
             heartbeat.Start();
             Activate();
+            if (!_commands.IsEmpty && _window != 0)
+                _ = PostMessage(_window, CommandMessage, 0, 0);
             if (!_engine.Stopped) Dispatcher.Run();
         }
         finally
@@ -265,6 +326,7 @@ internal sealed class InputManager
             foreach (int id in registeredIds) _devices.UnregisterShortcut(_window, id);
             _pinballHotkey = null;
             _wellHotkey = null;
+            _wellAltHotkey = null;
             _window = 0;
             source.RemoveHook(WindowProc);
             _owner = null;
@@ -304,8 +366,9 @@ internal sealed class InputManager
             case IceId: SetMode(ModeKind.IceDrift); return;
             case SpringId: SetMode(ModeKind.SpringCursor); return;
             case GravityId: SetMode(ModeKind.GravityBounce); return;
-            case WindowPinballId: SetWindowPinball(!_windowPinball); return;
-            case GravityWellId: ToggleGravityWell(); return;
+            case WindowPinballId: SetWindowPinball(!_windowPinball, save: true); return;
+            case GravityWellId: ToggleGravityWell(invertPolarity: false); return;
+            case GravityWellAltId: ToggleGravityWell(invertPolarity: true); return;
         }
     }
 
@@ -313,30 +376,89 @@ internal sealed class InputManager
     {
         _kind = kind;
         ActivePresetInternal = null;
+        PhysicsSettings settings;
+        lock (_configGate) settings = _modeSettings[kind];
+        _engine.SetTargetSettings(settings);
         if (_engine.Active) Activate();
+        SaveConfig();
     }
 
     private void ApplyPreset(PresetKind preset)
     {
         var def = PhysicsPreset.Get(preset);
         ActivePresetInternal = preset;
+        lock (_configGate) _modeSettings[def.Mode] = def.Settings;
         _engine.SetTargetSettings(def.Settings);
-        SetWindowPinball(def.WindowPinball);
+        SetWindowPinball(def.WindowPinball, save: false);
         bool modeChanged = _kind != def.Mode;
         _kind = def.Mode;
         if (modeChanged && _engine.Active) Activate();
+        SaveConfig();
     }
 
-    private void SetWindowPinball(bool enabled)
+    private void SetWindowPinball(bool enabled, bool save)
     {
         _windowPinball = enabled;
         _windows?.SetEnabled(enabled);
+        if (save) SaveConfig();
     }
 
-    private void ToggleGravityWell()
+    private void ToggleGravityWell(bool invertPolarity)
     {
         var position = _engine.Latest?.Position ?? _devices.GetPosition();
-        _engine.ToggleWell(position);
+        var polarity = CurrentWellPolarity;
+        if (invertPolarity)
+            polarity = polarity == WellPolarity.BlackHole ? WellPolarity.WhiteHole : WellPolarity.BlackHole;
+        _engine.ToggleWell(position, polarity: polarity);
+    }
+
+    private void ResetDefaults()
+    {
+        var def = PhysicsSettings.Default;
+        lock (_configGate)
+        {
+            foreach (ModeKind mode in Enum.GetValues<ModeKind>())
+                _modeSettings[mode] = def;
+        }
+        ActivePresetInternal = null;
+        CurrentWellPolarity = WellPolarity.BlackHole;
+        _hudFeedbackEnabled = true;
+        _fallbackMuted = false;
+        if (_audio is not null) _audio.Muted = false;
+        SetWindowPinball(false, save: false);
+        _engine.SetTargetSettings(def);
+        SaveConfig();
+    }
+
+    private void SaveConfig()
+    {
+        if (_configStore is null) return;
+        var map = new Dictionary<ModeKind, ModeSettingsRecord>();
+        lock (_configGate)
+        {
+            foreach (var (mode, value) in _modeSettings)
+                map[mode] = ModeSettingsRecord.From(value);
+        }
+        _configStore.ScheduleSave(new UserConfig
+        {
+            SchemaVersion = 1,
+            ActiveMode = _kind,
+            ActivePreset = ActivePresetInternal,
+            WindowPinball = _windowPinball,
+            AudioMuted = AudioMuted,
+            WellPolarity = CurrentWellPolarity,
+            HudFeedbackEnabled = _hudFeedbackEnabled,
+            ModeSettings = map
+        });
+    }
+
+    private static PhysicsSettings ClampSettings(PhysicsSettings settings)
+    {
+        var fallback = PhysicsSettings.Default;
+        return new PhysicsSettings(
+            float.IsFinite(settings.Friction) ? Math.Clamp(settings.Friction, 0f, 12f) : fallback.Friction,
+            float.IsFinite(settings.Elasticity) ? Math.Clamp(settings.Elasticity, 0f, 1f) : fallback.Elasticity,
+            float.IsFinite(settings.Stiffness) ? Math.Clamp(settings.Stiffness, 0f, 1600f) : fallback.Stiffness);
     }
 
     private void NotifyFrame()

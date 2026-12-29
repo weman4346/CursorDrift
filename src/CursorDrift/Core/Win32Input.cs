@@ -9,7 +9,7 @@ namespace CursorDrift.Core;
 internal interface IInputDevices
 {
     bool BrakeHeld();
-    bool RegisterShortcut(nint hwnd, int id, int key);
+    bool RegisterShortcut(nint hwnd, int id, int key, uint extraModifiers = 0);
     void UnregisterShortcut(nint hwnd, int id);
     bool RegisterMouse(nint target);
     nint InstallHook(int kind, HookProc callback);
@@ -29,8 +29,8 @@ internal sealed class Win32Input : IInputDevices
         (GetAsyncKeyState(VK_ESCAPE) < 0 && GetAsyncKeyState(VK_CONTROL) < 0 &&
          GetAsyncKeyState(VK_MENU) < 0);
 
-    public bool RegisterShortcut(nint hwnd, int id, int key) =>
-        RegisterHotKey(hwnd, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)key);
+    public bool RegisterShortcut(nint hwnd, int id, int key, uint extraModifiers = 0) =>
+        RegisterHotKey(hwnd, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | extraModifiers, (uint)key);
 
     public void UnregisterShortcut(nint hwnd, int id) => UnregisterHotKey(hwnd, id);
 

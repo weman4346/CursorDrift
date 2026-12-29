@@ -16,7 +16,8 @@ internal readonly record struct WallImpact(
     Vector2 Inward,
     Vector2 Incoming,
     Vector2 EdgeStart = default,
-    Vector2 EdgeEnd = default)
+    Vector2 EdgeEnd = default,
+    long WindowId = 0)
 {
     internal bool HasWindowEdge => EdgeStart != EdgeEnd;
 }

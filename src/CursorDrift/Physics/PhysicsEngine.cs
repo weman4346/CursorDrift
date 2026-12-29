@@ -83,6 +83,7 @@ internal sealed class PhysicsEngine(
     private PhysicsSettings _currentSettings = PhysicsSettings.Default;
     private PhysicsSettings _targetSettings = PhysicsSettings.Default;
     private long _heartbeat;
+    private int _nextWellId;
     private (int X, int Y) _lastOutput;
 
     internal readonly ManualResetEvent StopSignal = new(false);
@@ -109,7 +110,7 @@ internal sealed class PhysicsEngine(
         }
     }
 
-    internal int ToggleWell(Vector2 position, double? now = null)
+    internal int ToggleWell(Vector2 position, double? now = null, WellPolarity polarity = WellPolarity.BlackHole)
     {
         if (_stopped) return 0;
         lock (_stateGate)
@@ -139,7 +140,7 @@ internal sealed class PhysicsEngine(
 
             var next = new GravityWell[current.Length + 1];
             Array.Copy(current, next, current.Length);
-            next[^1] = new GravityWell(position, now ?? MotionTrace.Now);
+            next[^1] = new GravityWell(position, now ?? MotionTrace.Now, polarity, ++_nextWellId);
             _wells = next;
             return next.Length;
         }

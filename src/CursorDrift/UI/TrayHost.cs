@@ -54,8 +54,11 @@ internal sealed class TrayHost : IDisposable
             var gravityModeItem = new ToolStripMenuItem("重力弹珠 (Ctrl+Alt+3)", null, (_, _) => _input.PostSetMode(ModeKind.GravityBounce));
             var pinballToggleItem = new ToolStripMenuItem("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", null, (_, _) => _input.PostToggleWindowPinball());
             var wellToggleItem = new ToolStripMenuItem("放置/移除黑洞 (Ctrl+Alt+G)", null, (_, _) => _input.PostToggleGravityWell());
-            var wellClearItem = new ToolStripMenuItem("清除所有黑洞", null, (_, _) => _input.PostClearGravityWells());
+            var whiteHoleItem = new ToolStripMenuItem("白洞斥力模式 White Hole", null, (_, _) => _input.PostToggleWellPolarity());
+            var wellClearItem = new ToolStripMenuItem("清除所有力场", null, (_, _) => _input.PostClearGravityWells());
+            var hudItem = new ToolStripMenuItem("极简互动反馈 (连击 / ORBIT)", null, (_, _) => _input.PostToggleHudFeedback());
             var muteItem = new ToolStripMenuItem("静音 Mute Sound", null, (_, _) => _input.ToggleMute());
+            var resetItem = new ToolStripMenuItem("恢复默认参数 Reset Defaults", null, (_, _) => _input.PostResetDefaults());
             var settingsItem = new ToolStripMenuItem("打开设置面板 / Settings...", null, (_, _) => ShowSettings(settings));
             var exitItem = new ToolStripMenuItem("退出 CursorDrift (F12)", null, (_, _) => _input.RequestExit());
 
@@ -72,8 +75,11 @@ internal sealed class TrayHost : IDisposable
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(pinballToggleItem);
             menu.Items.Add(wellToggleItem);
+            menu.Items.Add(whiteHoleItem);
             menu.Items.Add(wellClearItem);
+            menu.Items.Add(hudItem);
             menu.Items.Add(muteItem);
+            menu.Items.Add(resetItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(settingsItem);
             menu.Items.Add(exitItem);
@@ -93,17 +99,19 @@ internal sealed class TrayHost : IDisposable
                     : "窗口弹珠台 Window Pinball (托盘/面板)";
                 pinballToggleItem.Checked = snap.WindowPinball;
                 wellToggleItem.Text = snap.GravityWellHotkey is { } wellKey
-                    ? $"放置/移除黑洞 ({wellKey})"
-                    : "放置/移除黑洞 (托盘/面板)";
-                wellClearItem.Text = $"清除所有黑洞 ({snap.WellCount}/{GravityWellField.MaxWells})";
+                    ? $"放置/移除{(snap.WellPolarity == WellPolarity.WhiteHole ? "白洞" : "黑洞")} ({wellKey})"
+                    : $"放置/移除{(snap.WellPolarity == WellPolarity.WhiteHole ? "白洞" : "黑洞")} (托盘/面板)";
+                whiteHoleItem.Checked = snap.WellPolarity == WellPolarity.WhiteHole;
+                wellClearItem.Text = $"清除所有力场 ({snap.WellCount}/{GravityWellField.MaxWells})";
                 wellClearItem.Enabled = snap.WellCount > 0;
+                hudItem.Checked = snap.HudFeedbackEnabled;
                 muteItem.Checked = snap.AudioMuted;
             };
 
             icon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "CursorDrift v0.3.1 — F12 紧急退出",
+                Text = "CursorDrift v0.4.0 — F12 紧急退出",
                 ContextMenuStrip = menu,
                 Visible = true
             };
