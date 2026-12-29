@@ -98,6 +98,10 @@ internal sealed class PhysicsEngine(
     internal readonly ManualResetEvent Ready = new(false);
     internal volatile bool OrbitalsEnabled;
     internal volatile SandboxBoard Sandbox = SandboxBoard.Empty;
+    // Physics-thread only. Board edits publish a new pieces array, even for
+    // replacements that leave the obstacle count unchanged.
+    private SandboxPiece[] _cachedPieces = [];
+    private readonly List<(int Index, WindowRect Initial)> _spinners = [];
     private WindowRect[] _merged = [];
     private double _sandboxSeconds;
     internal double SandboxSeconds => Volatile.Read(ref _sandboxSeconds);
@@ -247,7 +251,18 @@ internal sealed class PhysicsEngine(
         if (pieces.Length != 0)
         {
             int length = pieces.Length + windows.Length;
-            if (_merged.Length != length) _merged = new WindowRect[length];
+            if (_cachedPieces != pieces || _merged.Length != length)
+            {
+                if (_merged.Length != length) _merged = new WindowRect[length];
+                _cachedPieces = pieces;
+                _spinners.Clear();
+                for (int j = 0; j < pieces.Length; j++)
+                {
+                    var piece = pieces[j];
+                    _merged[j] = piece.Shape(piece.PlacedAt);
+                    if (piece.Tool == SandboxTool.Spinner) _spinners.Add((j, _merged[j]));
+                }
+            }
             windows.CopyTo(_merged, pieces.Length);
             obstacles = _merged;
         }
@@ -304,8 +319,8 @@ internal sealed class PhysicsEngine(
             stepTime = now - (steps - 1 - i) * FixedStepClock.Step;
             if (pieces.Length > 0)
             {
-                for (int j = 0; j < pieces.Length; j++)
-                    obstacles[j] = pieces[j].Shape(_sandboxSeconds);
+                foreach (var (j, initial) in _spinners)
+                    obstacles[j] = initial with { Angle = initial.Angle + pieces[j].Rotation(_sandboxSeconds) };
                 Volatile.Write(ref _sandboxSeconds, _sandboxSeconds + FixedStepClock.Step);
             }
             if (typePulseEnabled)
