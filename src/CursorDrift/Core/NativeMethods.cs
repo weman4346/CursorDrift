@@ -10,9 +10,12 @@ internal static class NativeMethods
     internal const int WM_INPUT = 0x00FF, WM_HOTKEY = 0x0312, WM_DISPLAYCHANGE = 0x007E;
     internal const int WM_MOUSEMOVE = 0x0200, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
     internal const int WH_MOUSE_LL = 14, WH_KEYBOARD_LL = 13;
-    internal const int VK_F12 = 0x7B, VK_ESCAPE = 0x1B, VK_CONTROL = 0x11, VK_MENU = 0x12;
+    internal const int VK_F12 = 0x7B, VK_ESCAPE = 0x1B, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12;
+    internal const int VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1, VK_LCONTROL = 0xA2, VK_RCONTROL = 0xA3;
+    internal const int VK_LMENU = 0xA4, VK_RMENU = 0xA5, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
     internal const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4, MOD_NOREPEAT = 0x4000;
     internal const uint LLMHF_INJECTED = 1, LLMHF_LOWER_IL_INJECTED = 2;
+    internal const uint LLKHF_LOWER_IL_INJECTED = 0x02, LLKHF_INJECTED = 0x10;
     internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
     internal const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
     internal const int WS_EX_TRANSPARENT = 0x00000020, WS_CHILD = 0x40000000;
@@ -56,6 +59,13 @@ internal static class NativeMethods
     {
         internal int X, Y;
         internal uint MouseData, Flags, Time;
+        internal nuint ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct KbdHookData
+    {
+        internal uint VkCode, ScanCode, Flags, Time;
         internal nuint ExtraInfo;
     }
 

@@ -12,6 +12,7 @@ internal static class UserConfigTests
     {
         RoundTripAndAtomicCleanup();
         MissingAndCorruptFallback();
+        LegacyV040JsonCompatibility();
         SanitizationOfOutOfRangeAndNaN();
         InputManagerRestoresAndResetsConfig();
     }
@@ -33,6 +34,8 @@ internal static class UserConfigTests
                 AudioMuted = true,
                 WellPolarity = WellPolarity.WhiteHole,
                 HudFeedbackEnabled = false,
+                GlassCrackEnabled = false,
+                TypePulseEnabled = true,
                 ModeSettings = new Dictionary<ModeKind, ModeSettingsRecord>
                 {
                     [ModeKind.IceDrift] = new(1.2f, 0.88f, 200f),
@@ -52,6 +55,8 @@ internal static class UserConfigTests
             Check.True(loaded.AudioMuted, "AudioMuted round-trips");
             Check.True(loaded.WellPolarity == WellPolarity.WhiteHole, "WellPolarity round-trips");
             Check.True(!loaded.HudFeedbackEnabled, "HudFeedbackEnabled round-trips");
+            Check.True(!loaded.GlassCrackEnabled, "GlassCrackEnabled round-trips");
+            Check.True(loaded.TypePulseEnabled, "TypePulseEnabled round-trips");
             Check.Near(1.2f, loaded.GetModeSettings(ModeKind.IceDrift).Friction, 0.001f, "IceDrift settings round-trip");
             Check.Near(480f, loaded.GetModeSettings(ModeKind.SpringCursor).Stiffness, 0.001f, "SpringCursor settings round-trip");
             Check.Near(0.95f, loaded.GetModeSettings(ModeKind.GravityBounce).Elasticity, 0.001f, "GravityBounce settings round-trip");
@@ -88,6 +93,37 @@ internal static class UserConfigTests
             using var emptyStore = new UserConfigStore(empty);
             Check.True(emptyStore.Load().ActiveMode == ModeKind.IceDrift,
                 "Null JSON falls back safely");
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    private static void LegacyV040JsonCompatibility()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"CursorDriftCfg-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string legacy = TempFile(dir, "v040.json");
+            File.WriteAllText(legacy, """
+                {
+                  "SchemaVersion": 1,
+                  "ActiveMode": "GravityBounce",
+                  "WindowPinball": true,
+                  "AudioMuted": false,
+                  "WellPolarity": "WhiteHole",
+                  "HudFeedbackEnabled": false
+                }
+                """);
+            using var store = new UserConfigStore(legacy);
+            var loaded = store.Load();
+            Check.True(loaded.ActiveMode == ModeKind.GravityBounce && loaded.WindowPinball &&
+                loaded.WellPolarity == WellPolarity.WhiteHole && !loaded.HudFeedbackEnabled,
+                "Legacy v0.4.0 fields preserved");
+            Check.True(loaded.GlassCrackEnabled, "Missing GlassCrackEnabled defaults to true");
+            Check.True(!loaded.TypePulseEnabled, "Missing TypePulseEnabled defaults to false");
         }
         finally
         {
@@ -137,6 +173,8 @@ internal static class UserConfigTests
                 AudioMuted = true,
                 WellPolarity = WellPolarity.WhiteHole,
                 HudFeedbackEnabled = false,
+                GlassCrackEnabled = false,
+                TypePulseEnabled = true,
                 ModeSettings = new Dictionary<ModeKind, ModeSettingsRecord>
                 {
                     [ModeKind.IceDrift] = new(2.5f, 0.8f, 200f),
@@ -151,8 +189,9 @@ internal static class UserConfigTests
             Check.True(snap.Kind == ModeKind.GravityBounce && snap.ActivePreset == PresetKind.Pinball,
                 "InputManager restores persisted mode and preset");
             Check.True(snap.WindowPinball && snap.AudioMuted &&
-                snap.WellPolarity == WellPolarity.WhiteHole && !snap.HudFeedbackEnabled,
-                "InputManager restores toggles and polarity");
+                snap.WellPolarity == WellPolarity.WhiteHole && !snap.HudFeedbackEnabled &&
+                !snap.GlassCrackEnabled && snap.TypePulseEnabled,
+                "InputManager restores toggles, polarity, crack, and type pulse");
             Check.Near(0.92f, snap.CurrentSettings.Elasticity, 0.001f,
                 "InputManager initializes physics settings from config");
 
@@ -162,12 +201,14 @@ internal static class UserConfigTests
             var resetSnap = manager.Snapshot();
             Check.True(!resetSnap.WindowPinball && !resetSnap.AudioMuted &&
                 resetSnap.WellPolarity == WellPolarity.BlackHole && resetSnap.HudFeedbackEnabled &&
+                resetSnap.GlassCrackEnabled && !resetSnap.TypePulseEnabled &&
                 resetSnap.ActivePreset is null, "ResetDefaults clears flags and polarity");
             Check.True(resetSnap.TargetSettings == PhysicsSettings.Default,
                 "ResetDefaults targets default physics settings");
             var reloaded = store.Load();
             Check.True(!reloaded.WindowPinball && !reloaded.AudioMuted &&
-                reloaded.WellPolarity == WellPolarity.BlackHole && reloaded.HudFeedbackEnabled,
+                reloaded.WellPolarity == WellPolarity.BlackHole && reloaded.HudFeedbackEnabled &&
+                reloaded.GlassCrackEnabled && !reloaded.TypePulseEnabled,
                 "ResetDefaults persists to settings.json");
         }
         finally

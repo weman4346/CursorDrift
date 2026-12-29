@@ -19,6 +19,21 @@ internal sealed class SpringCursor : IPhysicsMode
         Velocity = Vector2.Zero;
     }
 
+    public void Teleport(Vector2 position, Vector2 velocity)
+    {
+        if (!float.IsFinite(position.X) || !float.IsFinite(position.Y)) return;
+        Position = position;
+        Velocity = float.IsFinite(velocity.X) && float.IsFinite(velocity.Y)
+            ? Motion.LimitSpeed(velocity)
+            : Vector2.Zero;
+    }
+
+    public void ApplyImpulse(Vector2 deltaVelocity)
+    {
+        if (!float.IsFinite(deltaVelocity.X) || !float.IsFinite(deltaVelocity.Y)) return;
+        Velocity = Motion.LimitSpeed(Velocity + deltaVelocity);
+    }
+
     public void Step(Vector2 input, float dt, PhysicsSettings settings, MonitorBounds bounds,
         Action<WallImpact>? onImpact = null,
         ReadOnlySpan<WindowRect> obstacles = default,

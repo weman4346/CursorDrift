@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using CursorDrift.Core;
+using CursorDrift.Physics;
 
 namespace CursorDrift.Audio;
 
@@ -14,13 +15,20 @@ internal sealed class ImpactAudioPlayer : IDisposable
     private const int BufferCount = 2;
     private const int MaxVoices = 4;
     private const int MinTriggerIntervalMs = 28;
+    private const int MinPortalIntervalMs = 60;
     private const uint WAVE_MAPPER = uint.MaxValue;
     private const uint CALLBACK_EVENT = 0x00050000;
     private const uint WHDR_DONE = 0x00000001;
     private const uint WHDR_PREPARED = 0x00000002;
     private const ushort WAVE_FORMAT_PCM = 1;
 
-    private readonly record struct ImpactRequest(float Speed, bool IsWindow);
+    private enum SoundKind
+    {
+        Impact,
+        Portal
+    }
+
+    private readonly record struct SoundRequest(SoundKind Kind, float Speed, bool IsWindow);
 
     private sealed class Voice(short[] samples)
     {
@@ -53,7 +61,7 @@ internal sealed class ImpactAudioPlayer : IDisposable
         internal nuint Reserved;
     }
 
-    private readonly Channel<ImpactRequest> _channel = Channel.CreateBounded<ImpactRequest>(
+    private readonly Channel<SoundRequest> _channel = Channel.CreateBounded<SoundRequest>(
         new BoundedChannelOptions(8)
         {
             SingleReader = true,
@@ -67,6 +75,7 @@ internal sealed class ImpactAudioPlayer : IDisposable
     private volatile bool _disposed;
     private bool _unavailable;
     private long _lastTriggerTicks;
+    private long _lastPortalTicks;
 
     internal ImpactAudioPlayer()
     {
@@ -92,7 +101,19 @@ internal sealed class ImpactAudioPlayer : IDisposable
         if (elapsedMs < MinTriggerIntervalMs) return;
         Interlocked.Exchange(ref _lastTriggerTicks, now);
 
-        _channel.Writer.TryWrite(new ImpactRequest(speed, hit.HasWindowEdge));
+        _channel.Writer.TryWrite(new SoundRequest(SoundKind.Impact, speed, hit.HasWindowEdge));
+    }
+
+    internal void EnqueuePortal(PortalEvent ev)
+    {
+        if (_disposed || _unavailable || Volatile.Read(ref _muted)) return;
+        long now = Stopwatch.GetTimestamp();
+        long prev = Interlocked.Read(ref _lastPortalTicks);
+        double elapsedMs = prev == 0 ? double.MaxValue : Stopwatch.GetElapsedTime(prev, now).TotalMilliseconds;
+        if (elapsedMs < MinPortalIntervalMs) return;
+        Interlocked.Exchange(ref _lastPortalTicks, now);
+
+        _channel.Writer.TryWrite(new SoundRequest(SoundKind.Portal, ev.Speed, false));
     }
 
     private void AudioLoop()
@@ -125,7 +146,9 @@ internal sealed class ImpactAudioPlayer : IDisposable
                         break;
                     }
 
-                    short[] pcm = ImpactSynthesizer.SynthesizePcm(req.Speed, req.IsWindow);
+                    short[] pcm = req.Kind == SoundKind.Portal
+                        ? ImpactSynthesizer.SynthesizePortalPcm(req.Speed)
+                        : ImpactSynthesizer.SynthesizePcm(req.Speed, req.IsWindow);
                     if (pcm.Length == 0) continue;
                     if (voices.Count >= MaxVoices) voices.RemoveAt(0);
                     voices.Add(new Voice(pcm));

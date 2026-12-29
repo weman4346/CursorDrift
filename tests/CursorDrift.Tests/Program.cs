@@ -26,6 +26,8 @@ internal static class Program
             OverlayTests.Run();
             WindowColliderTests.Run();
             GravityWellTests.Run();
+            PortalTests.Run();
+            GlassCrackAndTypePulseTests.Run();
             PresetAndAudioTests.Run();
             UserConfigTests.Run();
             Console.WriteLine($"PASS ({Check.Count:N0} checks)");

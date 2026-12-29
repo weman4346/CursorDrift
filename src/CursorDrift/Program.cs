@@ -27,7 +27,11 @@ internal static class Program
                 () => input.Trace,
                 input.Fail,
                 () => input.Wells,
-                () => input.HudFeedbackEnabled);
+                () => input.HudFeedbackEnabled,
+                () => input.Portals,
+                () => input.GlassCrackEnabled,
+                () => input.TypePulseEnabled,
+                () => input.TypePulseSequence);
             overlay.Start();
             using var tray = new TrayHost(input);
             tray.Start();

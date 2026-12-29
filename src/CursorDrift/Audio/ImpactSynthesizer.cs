@@ -76,6 +76,45 @@ internal static class ImpactSynthesizer
         return samples;
     }
 
+    internal static short[] SynthesizePortalPcm(float speed)
+    {
+        float clamped = float.IsFinite(speed) ? Math.Clamp(speed, 0f, 6200f) : 0f;
+        float intensity = clamped / 6200f;
+        const float duration = 0.135f;
+        int sampleCount = Math.Max(1, (int)MathF.Round(duration * SampleRate));
+        int attackSamples = Math.Max(1, (int)(0.006f * SampleRate));
+        int releaseSamples = Math.Max(1, (int)(0.008f * SampleRate));
+        float startFreq = 310f;
+        float endFreq = 920f + 280f * intensity;
+        float amplitude = 0.18f + 0.16f * intensity;
+
+        var samples = new short[sampleCount];
+        double phase = 0.0;
+        for (int i = 0; i < sampleCount; i++)
+        {
+            float progress = (float)i / (sampleCount - 1);
+            float t = (float)i / SampleRate;
+            float freq = startFreq + (endFreq - startFreq) * (progress * (2f - progress));
+            phase += 2.0 * Math.PI * freq / SampleRate;
+
+            float env = MathF.Exp(-t / 0.072f);
+            if (i < attackSamples)
+                env *= (float)i / attackSamples;
+            int fromEnd = sampleCount - 1 - i;
+            if (fromEnd < releaseSamples)
+            {
+                float r = (float)fromEnd / releaseSamples;
+                env *= 0.5f * (1f - MathF.Cos(MathF.PI * r));
+            }
+
+            float tone = MathF.Sin((float)phase) + 0.22f * MathF.Sin((float)(phase * 1.5));
+            float value = Math.Clamp(tone * env * amplitude, -0.85f, 0.85f);
+            samples[i] = (short)MathF.Round(value * short.MaxValue);
+        }
+
+        return samples;
+    }
+
     internal static byte[] SynthesizeWav(float impactSpeed, bool isWindow)
     {
         short[] pcm = SynthesizePcm(impactSpeed, isWindow);

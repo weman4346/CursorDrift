@@ -28,6 +28,10 @@ internal sealed class OverlayHost : IDisposable
     private readonly Func<MotionTrace?> _read;
     private readonly Func<GravityWell[]>? _readWells;
     private readonly Func<bool>? _readHudEnabled;
+    private readonly Func<PortalState>? _readPortals;
+    private readonly Func<bool>? _readGlassCrackEnabled;
+    private readonly Func<bool>? _readTypePulseEnabled;
+    private readonly Func<long>? _readTypePulseSequence;
     private readonly Action<Exception> _fail;
     private readonly TaskCompletionSource<DispatcherFrame> _ready =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -38,11 +42,19 @@ internal sealed class OverlayHost : IDisposable
         Func<MotionTrace?> read,
         Action<Exception> fail,
         Func<GravityWell[]>? readWells = null,
-        Func<bool>? readHudEnabled = null)
+        Func<bool>? readHudEnabled = null,
+        Func<PortalState>? readPortals = null,
+        Func<bool>? readGlassCrackEnabled = null,
+        Func<bool>? readTypePulseEnabled = null,
+        Func<long>? readTypePulseSequence = null)
     {
         _read = read;
         _readWells = readWells;
         _readHudEnabled = readHudEnabled;
+        _readPortals = readPortals;
+        _readGlassCrackEnabled = readGlassCrackEnabled;
+        _readTypePulseEnabled = readTypePulseEnabled;
+        _readTypePulseSequence = readTypePulseSequence;
         _fail = fail;
         _thread = new Thread(Run) { IsBackground = true, Name = "CursorDrift overlay" };
         _thread.SetApartmentState(ApartmentState.STA);
@@ -59,7 +71,9 @@ internal sealed class OverlayHost : IDisposable
         try
         {
             var frame = new DispatcherFrame();
-            using var renderer = new OverlayRenderer(_read, _readWells, _readHudEnabled);
+            using var renderer = new OverlayRenderer(
+                _read, _readWells, _readHudEnabled,
+                _readPortals, _readGlassCrackEnabled, _readTypePulseEnabled, _readTypePulseSequence);
             _ready.SetResult(frame);
             if (!_stopping) Dispatcher.PushFrame(frame);
             if (!_stopping) _fail(new InvalidOperationException("覆盖层消息循环意外退出。"));
@@ -85,6 +99,10 @@ internal sealed class OverlayRenderer : IDisposable
     private readonly Func<MotionTrace?> _read;
     private readonly Func<GravityWell[]>? _readWells;
     private readonly Func<bool>? _readHudEnabled;
+    private readonly Func<PortalState>? _readPortals;
+    private readonly Func<bool>? _readGlassCrackEnabled;
+    private readonly Func<bool>? _readTypePulseEnabled;
+    private readonly Func<long>? _readTypePulseSequence;
     private readonly List<OverlaySurface> _surfaces = new();
     private readonly DrawingGroup _drawing = new();
     private readonly EffectScene _scene = new();
@@ -100,11 +118,19 @@ internal sealed class OverlayRenderer : IDisposable
     internal OverlayRenderer(
         Func<MotionTrace?> read,
         Func<GravityWell[]>? readWells = null,
-        Func<bool>? readHudEnabled = null)
+        Func<bool>? readHudEnabled = null,
+        Func<PortalState>? readPortals = null,
+        Func<bool>? readGlassCrackEnabled = null,
+        Func<bool>? readTypePulseEnabled = null,
+        Func<long>? readTypePulseSequence = null)
     {
         _read = read;
         _readWells = readWells;
         _readHudEnabled = readHudEnabled;
+        _readPortals = readPortals;
+        _readGlassCrackEnabled = readGlassCrackEnabled;
+        _readTypePulseEnabled = readTypePulseEnabled;
+        _readTypePulseSequence = readTypePulseSequence;
         _tick = Tick;
         try
         {
@@ -157,7 +183,15 @@ internal sealed class OverlayRenderer : IDisposable
 
         var trace = _read();
         if (trace is not null) SetLayout(trace.Bounds);
-        _scene.Update(trace, now, _readWells?.Invoke(), _readHudEnabled?.Invoke() ?? true);
+        _scene.Update(
+            trace,
+            now,
+            _readWells?.Invoke(),
+            _readHudEnabled?.Invoke() ?? true,
+            _readPortals?.Invoke() ?? default,
+            _readGlassCrackEnabled?.Invoke() ?? true,
+            _readTypePulseEnabled?.Invoke() ?? false,
+            _readTypePulseSequence?.Invoke() ?? 0);
         if (!_drawn && !_scene.Visible) return;
         _drawn = _scene.Visible;
 

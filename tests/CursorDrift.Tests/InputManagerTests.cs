@@ -16,7 +16,7 @@ internal static class InputManagerTests
         ShortcutConflict, RawFailure, MouseHookFailure, ReleaseFailure, OutputFailure,
         F12, Backup, PauseResume, RelativeInput, StalledPump,
         WindowPinballToggle, GravityWellToggle, PinballFallback, OptionalShortcutsAllConflict,
-        GravityWellAltPolarity
+        GravityWellAltPolarity, PortalToggle, PortalFallback
     }
 
     public static void Run()
@@ -63,7 +63,8 @@ internal static class InputManagerTests
         {
             if (scenario == Scenario.ShortcutConflict && key == '2') return false;
             if (scenario == Scenario.PinballFallback && key == 'W') return false;
-            if (scenario == Scenario.OptionalShortcutsAllConflict && key is 'W' or 'P' or 'G' or 'B') return false;
+            if (scenario == Scenario.PortalFallback && key == 'T') return false;
+            if (scenario == Scenario.OptionalShortcutsAllConflict && key is 'W' or 'P' or 'G' or 'B' or 'T' or 'Y') return false;
             _shortcuts.Add((key, extraModifiers), id);
             return true;
         }
@@ -134,7 +135,8 @@ internal static class InputManagerTests
                     case Scenario.OptionalShortcutsAllConflict:
                         Check.True(!_shortcuts.ContainsKey(('W', 0)) && !_shortcuts.ContainsKey(('P', 0)) &&
                             !_shortcuts.ContainsKey(('G', 0)) && !_shortcuts.ContainsKey(('B', 0)) &&
-                            !_shortcuts.ContainsKey(('G', MOD_SHIFT)) && !_shortcuts.ContainsKey(('B', MOD_SHIFT)),
+                            !_shortcuts.ContainsKey(('G', MOD_SHIFT)) && !_shortcuts.ContainsKey(('B', MOD_SHIFT)) &&
+                            !_shortcuts.ContainsKey(('T', 0)) && !_shortcuts.ContainsKey(('Y', 0)),
                             "All optional shortcuts skipped cleanly on conflict");
                         PostShortcut(VK_ESCAPE);
                         break;
@@ -142,6 +144,16 @@ internal static class InputManagerTests
                         Check.True(_shortcuts.ContainsKey(('G', MOD_SHIFT)),
                             "Shift inverted gravity well shortcut registered");
                         PostShortcut('G', MOD_SHIFT);
+                        PostShortcut(VK_ESCAPE);
+                        break;
+                    case Scenario.PortalToggle:
+                        PostShortcut('T');
+                        PostShortcut(VK_ESCAPE);
+                        break;
+                    case Scenario.PortalFallback:
+                        Check.True(!_shortcuts.ContainsKey(('T', 0)) && _shortcuts.ContainsKey(('Y', 0)),
+                            "Portal hotkey falls back from T to Y");
+                        PostShortcut('Y');
                         PostShortcut(VK_ESCAPE);
                         break;
                     default: PostMessage(_target, WM_INPUT, 1, 0); break;
@@ -202,6 +214,7 @@ internal static class InputManagerTests
                 Scenario.PinballFallback => _droppedMouse && _writes == 0,
                 Scenario.OptionalShortcutsAllConflict => _droppedMouse && _writes == 0,
                 Scenario.GravityWellAltPolarity => _droppedMouse && _writes == 0,
+                Scenario.PortalToggle or Scenario.PortalFallback => _droppedMouse && _writes == 0,
                 _ => false
             }, $"{scenario}: expected safety or movement behavior");
         }

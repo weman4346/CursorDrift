@@ -43,6 +43,12 @@ internal static class InputPolicyTests
         Offset<MouseHookData>(nameof(MouseHookData.Flags), 12);
         Offset<MouseHookData>(nameof(MouseHookData.Time), 16);
         Offset<MouseHookData>(nameof(MouseHookData.ExtraInfo), pointer == 8 ? 24 : 20);
+        Size<KbdHookData>(16 + pointer);
+        Offset<KbdHookData>(nameof(KbdHookData.VkCode), 0);
+        Offset<KbdHookData>(nameof(KbdHookData.ScanCode), 4);
+        Offset<KbdHookData>(nameof(KbdHookData.Flags), 8);
+        Offset<KbdHookData>(nameof(KbdHookData.Time), 12);
+        Offset<KbdHookData>(nameof(KbdHookData.ExtraInfo), 16);
     }
 
     private static void Size<T>(int expected) where T : struct =>

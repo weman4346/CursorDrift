@@ -20,13 +20,17 @@ internal readonly record struct AppStatusSnapshot(
     string? GravityWellHotkey = null,
     WellPolarity WellPolarity = WellPolarity.BlackHole,
     bool HudFeedbackEnabled = true,
-    string? GravityWellAltHotkey = null);
+    string? GravityWellAltHotkey = null,
+    int PortalCount = 0,
+    string? PortalHotkey = null,
+    bool GlassCrackEnabled = true,
+    bool TypePulseEnabled = false);
 
 internal sealed class InputManager
 {
     private const int FrameMessage = 0x8001, StopMessage = 0x8002, CommandMessage = 0x8003;
     private const int BrakeId = 1, ToggleId = 2, IceId = 3, SpringId = 4, GravityId = 5,
-        WindowPinballId = 6, GravityWellId = 7, GravityWellAltId = 8;
+        WindowPinballId = 6, GravityWellId = 7, GravityWellAltId = 8, PortalId = 9;
     private const int StallLimitMs = 750;
     private static readonly (int Id, int Key)[] RequiredShortcuts =
     [
@@ -40,7 +44,8 @@ internal sealed class InputManager
     [
         (WindowPinballId, 0, ['W', 'P']),
         (GravityWellId, 0, ['G', 'B']),
-        (GravityWellAltId, MOD_SHIFT, ['G', 'B'])
+        (GravityWellAltId, MOD_SHIFT, ['G', 'B']),
+        (PortalId, 0, ['T', 'Y'])
     ];
 
     // LL hooks are delivered on the installing thread. Keep delegates rooted
@@ -66,10 +71,13 @@ internal sealed class InputManager
     private volatile int _wellPolarityValue = (int)WellPolarity.BlackHole;
     private volatile bool _windowPinball;
     private volatile bool _hudFeedbackEnabled = true;
+    private volatile bool _glassCrackEnabled = true;
+    private volatile bool _typePulseEnabled;
     private volatile bool _fallbackMuted;
     private volatile string? _pinballHotkey;
     private volatile string? _wellHotkey;
     private volatile string? _wellAltHotkey;
+    private volatile string? _portalHotkey;
     private MouseStreamGuard _stream;
 
     internal InputManager(
@@ -85,7 +93,8 @@ internal sealed class InputManager
         _engine = new PhysicsEngine(
             NotifyFrame,
             audio is null ? null : audio.Enqueue,
-            windows is null ? null : () => windows.Snapshot);
+            windows is null ? null : () => windows.Snapshot,
+            audio is null ? null : audio.EnqueuePortal);
 
         var initial = (configStore?.Load() ?? UserConfig.CreateDefault()).Normalize();
         foreach (ModeKind mode in Enum.GetValues<ModeKind>())
@@ -96,9 +105,12 @@ internal sealed class InputManager
         _wellPolarityValue = (int)initial.WellPolarity;
         _windowPinball = initial.WindowPinball;
         _hudFeedbackEnabled = initial.HudFeedbackEnabled;
+        _glassCrackEnabled = initial.GlassCrackEnabled;
+        _typePulseEnabled = initial.TypePulseEnabled;
         _fallbackMuted = initial.AudioMuted;
         if (_audio is not null) _audio.Muted = initial.AudioMuted;
         _windows?.SetEnabled(initial.WindowPinball);
+        _engine.SetTypePulseEnabled(initial.TypePulseEnabled);
         _engine.SetTargetSettings(_modeSettings[_kind], immediate: true);
     }
 
@@ -170,11 +182,15 @@ internal sealed class InputManager
 
     internal MotionTrace? Trace => _engine.Trace;
     internal GravityWell[] Wells => _engine.Wells;
+    internal PortalState Portals => _engine.Portals;
     internal bool WindowPinballEnabled => _windowPinball;
     internal PresetKind? ActivePreset => ActivePresetInternal;
     internal bool AudioMuted => _audio?.Muted ?? _fallbackMuted;
     internal WellPolarity WellPolarity => CurrentWellPolarity;
     internal bool HudFeedbackEnabled => _hudFeedbackEnabled;
+    internal bool GlassCrackEnabled => _glassCrackEnabled;
+    internal bool TypePulseEnabled => _typePulseEnabled;
+    internal long TypePulseSequence => _engine.TypePulseSequence;
 
     internal AppStatusSnapshot Snapshot() => new(
         _engine.Active,
@@ -189,7 +205,11 @@ internal sealed class InputManager
         _wellHotkey,
         CurrentWellPolarity,
         _hudFeedbackEnabled,
-        _wellAltHotkey);
+        _wellAltHotkey,
+        _engine.Portals.Count,
+        _portalHotkey,
+        _glassCrackEnabled,
+        _typePulseEnabled);
 
     internal void PostTogglePause() => PostCommand(() => Shortcut(ToggleId));
     internal void PostSetMode(ModeKind kind) => PostCommand(() => SetMode(kind));
@@ -214,6 +234,19 @@ internal sealed class InputManager
     internal void PostToggleHudFeedback() => PostCommand(() =>
     {
         _hudFeedbackEnabled = !_hudFeedbackEnabled;
+        SaveConfig();
+    });
+    internal void PostTogglePortal() => PostCommand(CyclePortal);
+    internal void PostClearPortals() => PostCommand(() => _engine.ClearPortals());
+    internal void PostToggleGlassCrack() => PostCommand(() =>
+    {
+        _glassCrackEnabled = !_glassCrackEnabled;
+        SaveConfig();
+    });
+    internal void PostToggleTypePulse() => PostCommand(() =>
+    {
+        _typePulseEnabled = !_typePulseEnabled;
+        _engine.SetTypePulseEnabled(_typePulseEnabled);
         SaveConfig();
     });
     internal void PostResetDefaults() => PostCommand(ResetDefaults);
@@ -304,6 +337,7 @@ internal sealed class InputManager
                 if (id == WindowPinballId) _pinballHotkey = bound;
                 else if (id == GravityWellId) _wellHotkey = bound;
                 else if (id == GravityWellAltId) _wellAltHotkey = bound;
+                else if (id == PortalId) _portalHotkey = bound;
             }
             rawRegistered = _devices.RegisterMouse(_window);
             if (!rawRegistered) throw Error("无法注册 Raw Input 鼠标");
@@ -327,6 +361,7 @@ internal sealed class InputManager
             _pinballHotkey = null;
             _wellHotkey = null;
             _wellAltHotkey = null;
+            _portalHotkey = null;
             _window = 0;
             source.RemoveHook(WindowProc);
             _owner = null;
@@ -369,6 +404,7 @@ internal sealed class InputManager
             case WindowPinballId: SetWindowPinball(!_windowPinball, save: true); return;
             case GravityWellId: ToggleGravityWell(invertPolarity: false); return;
             case GravityWellAltId: ToggleGravityWell(invertPolarity: true); return;
+            case PortalId: CyclePortal(); return;
         }
     }
 
@@ -412,6 +448,12 @@ internal sealed class InputManager
         _engine.ToggleWell(position, polarity: polarity);
     }
 
+    private void CyclePortal()
+    {
+        var position = _engine.Latest?.Position ?? _devices.GetPosition();
+        _engine.CyclePortal(position);
+    }
+
     private void ResetDefaults()
     {
         var def = PhysicsSettings.Default;
@@ -423,6 +465,9 @@ internal sealed class InputManager
         ActivePresetInternal = null;
         CurrentWellPolarity = WellPolarity.BlackHole;
         _hudFeedbackEnabled = true;
+        _glassCrackEnabled = true;
+        _typePulseEnabled = false;
+        _engine.SetTypePulseEnabled(false);
         _fallbackMuted = false;
         if (_audio is not null) _audio.Muted = false;
         SetWindowPinball(false, save: false);
@@ -448,6 +493,8 @@ internal sealed class InputManager
             AudioMuted = AudioMuted,
             WellPolarity = CurrentWellPolarity,
             HudFeedbackEnabled = _hudFeedbackEnabled,
+            GlassCrackEnabled = _glassCrackEnabled,
+            TypePulseEnabled = _typePulseEnabled,
             ModeSettings = map
         });
     }
@@ -530,11 +577,19 @@ internal sealed class InputManager
 
     private static unsafe nint OnKeyboard(int code, nint message, nint data)
     {
-        if (code == 0 && _owner is { } owner && !owner._engine.Stopped &&
-            InputPolicy.IsBrake(code, message, *(int*)data))
+        if (code == 0 && _owner is { } owner && !owner._engine.Stopped)
         {
-            owner._engine.RequestStop();
-            return 1;
+            var kbd = (KbdHookData*)data;
+            if (InputPolicy.IsBrake(code, message, (int)kbd->VkCode))
+            {
+                owner._engine.RequestStop();
+                return 1;
+            }
+            if (owner._typePulseEnabled &&
+                InputPolicy.IsTypePulseKey(code, message, (int)kbd->VkCode, kbd->Flags))
+            {
+                owner._engine.RecordTypePulse();
+            }
         }
         return CallNextHookEx(0, code, message, data);
     }

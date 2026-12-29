@@ -22,10 +22,14 @@ internal sealed class SettingsWindow : Window
     private readonly TextBlock _elasticityValue;
     private readonly TextBlock _stiffnessValue;
     private readonly CheckBox _pinballCheck;
+    private readonly CheckBox _glassCrackCheck;
+    private readonly CheckBox _typePulseCheck;
     private readonly CheckBox _muteCheck;
     private readonly CheckBox _pauseCheck;
     private readonly CheckBox _hudCheck;
     private readonly CheckBox _whiteHoleCheck;
+    private readonly TextBlock _portalStatus;
+    private readonly Button _portalActionBtn;
     private readonly TextBlock _wellStatus;
     private readonly DispatcherTimer _syncTimer;
     private PhysicsSettings _lastSyncedTarget;
@@ -45,9 +49,9 @@ internal sealed class SettingsWindow : Window
         var dangerBg = BrushOf(0x3a1d24);
         var dangerFg = BrushOf(0xff8e9e);
 
-        Title = "CursorDrift v0.4.0";
-        Width = 372;
-        Height = 605;
+        Title = "CursorDrift v0.5.0";
+        Width = 384;
+        Height = 690;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = bg;
@@ -68,7 +72,7 @@ internal sealed class SettingsWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "v0.4.0 · 物理光标控制",
+            Text = "v0.5.0 · 物理光标控制",
             FontSize = 11.5,
             Foreground = muted,
             Margin = new Thickness(0, 2, 0, 0)
@@ -171,20 +175,57 @@ internal sealed class SettingsWindow : Window
         var togglePanel = new StackPanel();
         togglePanel.Children.Add(SectionLabel("开关 Options", muted));
         _pinballCheck = MakeCheck("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", fg);
+        _glassCrackCheck = MakeCheck("超速撞击玻璃裂纹 Glass Crack", fg);
+        _typePulseCheck = MakeCheck("码字节奏推力 Type Pulse (不记录按键内容)", fg);
         _hudCheck = MakeCheck("极简互动反馈 Combo / ORBIT", fg);
         _muteCheck = MakeCheck("静音 Mute Sound", fg);
         _pauseCheck = MakeCheck("暂停物理 Pause Physics (Ctrl+Alt+0)", fg);
 
         _pinballCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleWindowPinball(); };
+        _glassCrackCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleGlassCrack(); };
+        _typePulseCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleTypePulse(); };
         _hudCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleHudFeedback(); };
         _muteCheck.Click += (_, _) => { if (!_syncing) _input.ToggleMute(); };
         _pauseCheck.Click += (_, _) => { if (!_syncing) _input.PostTogglePause(); };
 
         togglePanel.Children.Add(_pinballCheck);
+        togglePanel.Children.Add(_glassCrackCheck);
+        togglePanel.Children.Add(_typePulseCheck);
         togglePanel.Children.Add(_hudCheck);
         togglePanel.Children.Add(_muteCheck);
         togglePanel.Children.Add(_pauseCheck);
         root.Children.Add(Card(togglePanel, card, border));
+
+        // Portals card
+        var portalPanel = new DockPanel();
+        var portalText = new StackPanel();
+        portalText.Children.Add(SectionLabel("屏幕传送门 Portals", muted));
+        _portalStatus = new TextBlock
+        {
+            Text = "当前传送门: 未放置 (0/2)",
+            FontSize = 12,
+            Foreground = fg,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        portalText.Children.Add(_portalStatus);
+        DockPanel.SetDock(portalText, Dock.Left);
+        portalPanel.Children.Add(portalText);
+
+        _portalActionBtn = new Button
+        {
+            Content = "放置蓝门",
+            Padding = new Thickness(12, 6, 12, 6),
+            Background = BrushOf(0x1b3446),
+            Foreground = fg,
+            BorderBrush = accent,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        _portalActionBtn.Click += (_, _) => _input.PostTogglePortal();
+        DockPanel.SetDock(_portalActionBtn, Dock.Right);
+        portalPanel.Children.Add(_portalActionBtn);
+        root.Children.Add(Card(portalPanel, card, border));
 
         // Gravity wells card
         var wellCard = new StackPanel();
@@ -223,7 +264,12 @@ internal sealed class SettingsWindow : Window
         wellCard.Children.Add(_whiteHoleCheck);
         root.Children.Add(Card(wellCard, card, border));
 
-        Content = root;
+        Content = new ScrollViewer
+        {
+            Content = root,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
 
         _frictionSlider.ValueChanged += OnSliderChanged;
         _elasticitySlider.ValueChanged += OnSliderChanged;
@@ -282,9 +328,24 @@ internal sealed class SettingsWindow : Window
                 ? $"窗口弹珠台 Window Pinball ({pinballKey})"
                 : "窗口弹珠台 Window Pinball (托盘/面板)";
             _pinballCheck.IsChecked = snap.WindowPinball;
+            _glassCrackCheck.IsChecked = snap.GlassCrackEnabled;
+            _typePulseCheck.IsChecked = snap.TypePulseEnabled;
             _hudCheck.IsChecked = snap.HudFeedbackEnabled;
             _muteCheck.IsChecked = snap.AudioMuted;
             _pauseCheck.IsChecked = !snap.Active;
+            string portalState = snap.PortalCount switch
+            {
+                0 => "未放置 (0/2)",
+                1 => "已放蓝门 (1/2)",
+                _ => "已连接 (2/2)"
+            };
+            _portalStatus.Text = $"当前传送门: {portalState} ({snap.PortalHotkey ?? "托盘/面板"})";
+            _portalActionBtn.Content = snap.PortalCount switch
+            {
+                0 => "放置蓝门",
+                1 => "放置橙门",
+                _ => "清除传送门"
+            };
             _whiteHoleCheck.IsChecked = snap.WellPolarity == WellPolarity.WhiteHole;
             _whiteHoleCheck.Content = snap.GravityWellAltHotkey is { } altKey
                 ? $"白洞斥力模式 White Hole ({altKey} 反向)"

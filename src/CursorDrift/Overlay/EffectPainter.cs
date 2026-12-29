@@ -42,13 +42,41 @@ internal static class EffectPainter
     private static readonly Pen[] EdgeRim = Ramp(t => Stroke(0x5de8ff, t * 0.24, 1.6));
     private static readonly Pen[] EdgeGlow = Ramp(t => Stroke(0x41e7ff, t * 0.46, 5.5 + 3.5 * t));
     private static readonly Pen[] EdgeCore = Ramp(t => Stroke(0xfff4cf, t * 0.95, 1.4 + 1.2 * t));
+    private static readonly Brush PortalBlueHalo = Halo(0x68ebff, 0x165cd8);
+    private static readonly Brush PortalBlueCore = Solid(0x07182c, 0.28);
+    private static readonly Pen PortalBlueRim = Stroke(0x7beeff, 0.88, 1.8);
+    private static readonly Pen PortalBlueArcOuter = Stroke(0x3baeff, 0.65, 1.5);
+    private static readonly Pen PortalBlueArcInner = Stroke(0xbcf6ff, 0.55, 1.0);
+    private static readonly Brush PortalBlueMote = Solid(0xdbf8ff, 0.90);
+    private static readonly Pen PortalBlueRipple = Stroke(0x68ebff, 0.78, 1.7);
+    private static readonly Brush PortalOrangeHalo = Halo(0xffd274, 0xd85312);
+    private static readonly Brush PortalOrangeCore = Solid(0x281006, 0.28);
+    private static readonly Pen PortalOrangeRim = Stroke(0xffc970, 0.88, 1.8);
+    private static readonly Pen PortalOrangeArcOuter = Stroke(0xff7f2e, 0.65, 1.5);
+    private static readonly Pen PortalOrangeArcInner = Stroke(0xfff0c8, 0.55, 1.0);
+    private static readonly Brush PortalOrangeMote = Solid(0xfff2d2, 0.90);
+    private static readonly Pen PortalOrangeRipple = Stroke(0xffa04d, 0.78, 1.7);
+    private static readonly Pen[] CrackGlow = Ramp(t => Stroke(0xbbeeff, t * 0.24, 2.3));
+    private static readonly Pen[] CrackPrimary = Ramp(t => Stroke(0xf4fbff, t * 0.68, 1.05));
+    private static readonly Pen[] CrackSecondary = Ramp(t => Stroke(0xe2f5ff, t * 0.50, 0.7));
+    private static readonly Pen[] TypePulsePens = Ramp(t => Stroke(0x82eaff, t * 0.32, 1.05));
 
     internal static void Draw(DrawingContext dc, EffectScene scene, double now)
     {
+        foreach (ref readonly GlassCrack crack in scene.GlassCracks)
+            DrawGlassCrack(dc, crack, now);
         foreach (ref readonly GravityWell well in scene.Wells)
             DrawGravityWell(dc, well, now);
+        if (scene.Portals.Blue is { } blue)
+            DrawPortal(dc, blue, scene.Portals.Radius, now);
+        if (scene.Portals.Orange is { } orange)
+            DrawPortal(dc, orange, scene.Portals.Radius, now);
+        foreach (ref readonly PortalRipple ripple in scene.PortalRipples)
+            DrawPortalRipple(dc, ripple, now);
         foreach (ref readonly EdgeFlash flash in scene.EdgeFlashes)
             DrawEdgeFlash(dc, flash, now);
+        foreach (ref readonly TypePulseRing ring in scene.TypePulseRings)
+            DrawTypePulseRing(dc, ring, now);
         if (!scene.Trail.IsEmpty)
         {
             var palette = scene.Kind switch
@@ -57,12 +85,111 @@ internal static class EffectPainter
                 ModeKind.GravityBounce => Gravity,
                 _ => Ice
             };
-            DrawTrail(dc, scene.Trail, palette, now);
+            DrawTrail(dc, scene.Trail, palette, now, scene.TrailBoost);
         }
         if (scene.Anchor is { } hand) DrawWire(dc, scene.Position, hand);
         foreach (ref readonly Spark spark in scene.Sparks) DrawSpark(dc, spark, now);
         foreach (ref readonly OrbitCue cue in scene.OrbitCues) DrawOrbitCue(dc, cue, now);
         if (scene.TryGetCombo(now, out var combo)) DrawComboBadge(dc, combo);
+    }
+
+    private static void DrawPortal(DrawingContext dc, in PortalNode portal, float radius, double now)
+    {
+        double age = Math.Max(0.0, now - portal.BirthTime);
+        double birth = Math.Clamp(age / 0.22, 0.0, 1.0);
+        double scale = 0.28 + 0.72 * (1.0 - Math.Pow(1.0 - birth, 3.0));
+        double r = Math.Clamp(radius, PortalTransit.MinRadius, PortalTransit.MaxRadius) * scale;
+        double angle = age * (portal.Kind == PortalKind.Blue ? 58.0 : -58.0);
+        Point center = PointAt(portal.Position);
+
+        bool blue = portal.Kind == PortalKind.Blue;
+        var halo = blue ? PortalBlueHalo : PortalOrangeHalo;
+        var core = blue ? PortalBlueCore : PortalOrangeCore;
+        var rim = blue ? PortalBlueRim : PortalOrangeRim;
+        var arcOuter = blue ? PortalBlueArcOuter : PortalOrangeArcOuter;
+        var arcInner = blue ? PortalBlueArcInner : PortalOrangeArcInner;
+        var mote = blue ? PortalBlueMote : PortalOrangeMote;
+
+        dc.PushOpacity(0.32 + 0.68 * birth);
+        dc.DrawEllipse(halo, null, center, r * 1.38, r * 1.38);
+        dc.DrawEllipse(core, rim, center, r, r);
+
+        dc.PushTransform(new RotateTransform(angle, center.X, center.Y));
+        dc.DrawEllipse(null, arcOuter, center, r * 0.90, r * 0.64);
+        dc.Pop();
+
+        dc.PushTransform(new RotateTransform(-angle * 1.35 + 48.0, center.X, center.Y));
+        dc.DrawEllipse(null, arcInner, center, r * 0.74, r * 0.48);
+        dc.Pop();
+
+        for (int i = 0; i < 2; i++)
+        {
+            double theta = age * (blue ? 2.8 : -2.8) + i * Math.PI;
+            double mx = center.X + Math.Cos(theta) * r * 0.94;
+            double my = center.Y + Math.Sin(theta) * r * 0.94;
+            dc.DrawEllipse(mote, null, new Point(mx, my), 1.8, 1.8);
+        }
+        dc.Pop();
+    }
+
+    private static void DrawPortalRipple(DrawingContext dc, in PortalRipple ripple, double now)
+    {
+        double t = Math.Clamp((now - ripple.Birth) / ripple.Lifetime, 0.0, 1.0);
+        double fade = (1.0 - t) * (1.0 - t);
+        if (fade <= 0.01) return;
+
+        double r = ripple.Radius * (0.95 + 0.85 * (1.0 - (1.0 - t) * (1.0 - t)));
+        var entryPen = ripple.EntryKind == PortalKind.Blue ? PortalBlueRipple : PortalOrangeRipple;
+        var exitPen = ripple.EntryKind == PortalKind.Blue ? PortalOrangeRipple : PortalBlueRipple;
+        dc.PushOpacity(fade * 0.85);
+        dc.DrawEllipse(null, entryPen, PointAt(ripple.Entry), r, r);
+        dc.DrawEllipse(null, exitPen, PointAt(ripple.Exit), r, r);
+        dc.Pop();
+    }
+
+    private static void DrawGlassCrack(DrawingContext dc, in GlassCrack crack, double now)
+    {
+        float reach = crack.VisibleReach(now);
+        float opacity = crack.Opacity(now);
+        if (reach <= 0.01f || opacity <= 0.01f) return;
+
+        int glowLevel = Index(opacity);
+        int primaryLevel = Index(opacity);
+        int secondaryLevel = Index(opacity);
+        foreach (ref readonly var seg in crack.Segments)
+        {
+            if (reach <= seg.NormalizedStart) continue;
+            Vector2 end = seg.End;
+            if (reach < seg.NormalizedEnd)
+            {
+                float span = seg.NormalizedEnd - seg.NormalizedStart;
+                float u = span > 1e-5f ? Math.Clamp((reach - seg.NormalizedStart) / span, 0f, 1f) : 0f;
+                end = Vector2.Lerp(seg.Start, seg.End, u);
+            }
+            Point p0 = PointAt(seg.Start);
+            Point p1 = PointAt(end);
+            if (seg.IsPrimary)
+            {
+                dc.DrawLine(CrackGlow[glowLevel], p0, p1);
+                dc.DrawLine(CrackPrimary[primaryLevel], p0, p1);
+            }
+            else
+            {
+                dc.DrawLine(CrackSecondary[secondaryLevel], p0, p1);
+            }
+        }
+    }
+
+    private static void DrawTypePulseRing(DrawingContext dc, in TypePulseRing ring, double now)
+    {
+        float t = Math.Clamp((float)((now - ring.Birth) / ring.Lifetime), 0f, 1f);
+        float fade = (1f - t) * (1f - t);
+        if (fade <= 0.01f) return;
+
+        float ease = 1f - (1f - t) * (1f - t);
+        double r = 8.0 + (26.0 + 14.0 * Math.Clamp(ring.Intensity, 0f, 1f)) * ease;
+        float strength = fade * (0.55f + 0.45f * Math.Clamp(ring.Intensity, 0f, 1f));
+        dc.DrawEllipse(null, TypePulsePens[Index(strength)], PointAt(ring.Position), r, r);
     }
 
     private static void DrawGravityWell(DrawingContext dc, in GravityWell well, double now)
@@ -170,7 +297,7 @@ internal static class EffectPainter
     }
 
     private static void DrawTrail(DrawingContext dc, ReadOnlySpan<MotionSample> trail,
-        Pen[][] palette, double now)
+        Pen[][] palette, double now, float trailBoost = 0f)
     {
         const float maxLength = 360;
         foreach (var layer in palette)
@@ -180,7 +307,7 @@ internal static class EffectPainter
             {
                 ref readonly var segment = ref trail[i];
                 float length = Vector2.Distance(segment.From, segment.To);
-                float energy = Math.Clamp((segment.Speed - 160) / 2400, 0, 1);
+                float energy = Math.Clamp((segment.Speed - 160) / 2400 + trailBoost * 0.35f, 0, 1);
                 float age = (float)(now - segment.Time);
                 int slices = Math.Clamp((int)MathF.Ceiling(length / 9), 1, 8);
                 Vector2 from = segment.To;

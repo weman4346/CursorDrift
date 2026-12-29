@@ -11,6 +11,20 @@ internal static class InputPolicy
     internal static bool IsBrake(int code, nint message, int key) =>
         code == 0 && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && key == VK_F12;
 
+    // Recognizes a plain hardware key press as a content-free pulse event.
+    // Never stores, logs, or forwards vkCode.
+    internal static bool IsTypePulseKey(int code, nint message, int vkCode, uint flags) =>
+        code == 0 && message == WM_KEYDOWN &&
+        (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) == 0 &&
+        vkCode != VK_F12 &&
+        !IsModifierKey(vkCode);
+
+    private static bool IsModifierKey(int vkCode) => vkCode is
+        VK_SHIFT or VK_LSHIFT or VK_RSHIFT or
+        VK_CONTROL or VK_LCONTROL or VK_RCONTROL or
+        VK_MENU or VK_LMENU or VK_RMENU or
+        VK_LWIN or VK_RWIN;
+
     internal static bool IsRelativeMouse(in RawMousePacket packet) =>
         packet.Header.Type == RIM_TYPEMOUSE && packet.Header.Device != 0 &&
         (packet.Mouse.Flags & MOUSE_MOVE_ABSOLUTE) == 0 &&

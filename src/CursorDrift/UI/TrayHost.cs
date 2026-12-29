@@ -53,9 +53,12 @@ internal sealed class TrayHost : IDisposable
             var springModeItem = new ToolStripMenuItem("橡皮筋牵引 (Ctrl+Alt+2)", null, (_, _) => _input.PostSetMode(ModeKind.SpringCursor));
             var gravityModeItem = new ToolStripMenuItem("重力弹珠 (Ctrl+Alt+3)", null, (_, _) => _input.PostSetMode(ModeKind.GravityBounce));
             var pinballToggleItem = new ToolStripMenuItem("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", null, (_, _) => _input.PostToggleWindowPinball());
+            var portalToggleItem = new ToolStripMenuItem("放置蓝色入口门 (Ctrl+Alt+T)", null, (_, _) => _input.PostTogglePortal());
             var wellToggleItem = new ToolStripMenuItem("放置/移除黑洞 (Ctrl+Alt+G)", null, (_, _) => _input.PostToggleGravityWell());
             var whiteHoleItem = new ToolStripMenuItem("白洞斥力模式 White Hole", null, (_, _) => _input.PostToggleWellPolarity());
             var wellClearItem = new ToolStripMenuItem("清除所有力场", null, (_, _) => _input.PostClearGravityWells());
+            var glassCrackItem = new ToolStripMenuItem("超速撞击玻璃裂纹 Glass Crack", null, (_, _) => _input.PostToggleGlassCrack());
+            var typePulseItem = new ToolStripMenuItem("码字节奏推力 Type Pulse (不记录按键)", null, (_, _) => _input.PostToggleTypePulse());
             var hudItem = new ToolStripMenuItem("极简互动反馈 (连击 / ORBIT)", null, (_, _) => _input.PostToggleHudFeedback());
             var muteItem = new ToolStripMenuItem("静音 Mute Sound", null, (_, _) => _input.ToggleMute());
             var resetItem = new ToolStripMenuItem("恢复默认参数 Reset Defaults", null, (_, _) => _input.PostResetDefaults());
@@ -74,9 +77,12 @@ internal sealed class TrayHost : IDisposable
             menu.Items.Add(modeMenu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(pinballToggleItem);
+            menu.Items.Add(portalToggleItem);
             menu.Items.Add(wellToggleItem);
             menu.Items.Add(whiteHoleItem);
             menu.Items.Add(wellClearItem);
+            menu.Items.Add(glassCrackItem);
+            menu.Items.Add(typePulseItem);
             menu.Items.Add(hudItem);
             menu.Items.Add(muteItem);
             menu.Items.Add(resetItem);
@@ -98,12 +104,23 @@ internal sealed class TrayHost : IDisposable
                     ? $"窗口弹珠台 Window Pinball ({pinballKey})"
                     : "窗口弹珠台 Window Pinball (托盘/面板)";
                 pinballToggleItem.Checked = snap.WindowPinball;
+                string portalAction = snap.PortalCount switch
+                {
+                    0 => "放置蓝色入口门",
+                    1 => "放置橙色出口门",
+                    _ => "清除传送门对"
+                };
+                portalToggleItem.Text = snap.PortalHotkey is { } portalKey
+                    ? $"{portalAction} ({portalKey})"
+                    : $"{portalAction} (托盘/面板)";
                 wellToggleItem.Text = snap.GravityWellHotkey is { } wellKey
                     ? $"放置/移除{(snap.WellPolarity == WellPolarity.WhiteHole ? "白洞" : "黑洞")} ({wellKey})"
                     : $"放置/移除{(snap.WellPolarity == WellPolarity.WhiteHole ? "白洞" : "黑洞")} (托盘/面板)";
                 whiteHoleItem.Checked = snap.WellPolarity == WellPolarity.WhiteHole;
                 wellClearItem.Text = $"清除所有力场 ({snap.WellCount}/{GravityWellField.MaxWells})";
                 wellClearItem.Enabled = snap.WellCount > 0;
+                glassCrackItem.Checked = snap.GlassCrackEnabled;
+                typePulseItem.Checked = snap.TypePulseEnabled;
                 hudItem.Checked = snap.HudFeedbackEnabled;
                 muteItem.Checked = snap.AudioMuted;
             };
@@ -111,7 +128,7 @@ internal sealed class TrayHost : IDisposable
             icon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "CursorDrift v0.4.0 — F12 紧急退出",
+                Text = "CursorDrift v0.5.0 — F12 紧急退出",
                 ContextMenuStrip = menu,
                 Visible = true
             };

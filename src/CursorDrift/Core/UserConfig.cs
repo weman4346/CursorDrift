@@ -30,6 +30,8 @@ internal sealed class UserConfig
     public bool AudioMuted { get; set; }
     public WellPolarity WellPolarity { get; set; } = WellPolarity.BlackHole;
     public bool HudFeedbackEnabled { get; set; } = true;
+    public bool GlassCrackEnabled { get; set; } = true;
+    public bool TypePulseEnabled { get; set; }
     public Dictionary<ModeKind, ModeSettingsRecord> ModeSettings { get; set; } = CreateDefaultModeSettings();
 
     internal static UserConfig CreateDefault() => new();
@@ -75,6 +77,8 @@ internal sealed class UserConfig
             AudioMuted = AudioMuted,
             WellPolarity = polarity,
             HudFeedbackEnabled = HudFeedbackEnabled,
+            GlassCrackEnabled = GlassCrackEnabled,
+            TypePulseEnabled = TypePulseEnabled,
             ModeSettings = modes
         };
     }

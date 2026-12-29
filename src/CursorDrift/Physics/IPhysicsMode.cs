@@ -39,6 +39,8 @@ internal interface IPhysicsMode
     Vector2? Anchor { get; }
 
     void Reset(Vector2 position);
+    void Teleport(Vector2 position, Vector2 velocity);
+    void ApplyImpulse(Vector2 deltaVelocity);
 
     // Input is the sum of relative mouse counts for this step, not counts per second.
     void Step(Vector2 input, float dt, PhysicsSettings settings, MonitorBounds bounds,

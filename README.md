@@ -61,11 +61,27 @@ Add tactile physics to your Windows cursor — fling it across monitors, bounce 
   - 先切到 **`Zero-G（零重力轨道）`** 预设（超低阻尼、高弹性），在屏幕中央放一颗黑洞。
   - 把光标移到黑洞旁边约 150～250 像素处，沿**切线方向轻轻一甩**，就能看到光标绕着极简吸积光环滑出弧线轨道；累计绕行约 285° 时会闪出克制的 `ORBIT` 提示环！
 
-#### 4. 三套预设、参数持久化与程序化音效
+#### 4. 屏幕传送门（Portals）
+- **放置与清除**：按 **`Ctrl + Alt + T`**（若冲突自动回退为 **`Ctrl + Alt + Y`**，均冲突时也可在托盘菜单或设置面板一键操作）：
+  - 第 1 次：在当前光标位置放置**蓝色入口门**；
+  - 第 2 次：在当前光标位置放置**橙色出口门**（配对生效）；
+  - 第 3 次：清除整对传送门。
+- **物理与视听**：采用连续线段穿越检测（高速单帧跨越也不会漏检），保留速度大小并从出口门外侧弹出，自带 **100 ms 冷却保护**与出射速度微幅上限，杜绝两门间无限瞬移死循环；支持多屏虚拟桌面坐标，并触发双色扩散波纹与程序化穿梭电子音效（遵循静音开关）。
+- **“无限自由落体”小技巧**：切换到 **`Gravity Bounce`（`Ctrl + Alt + 3`）**，在屏幕**上方**放蓝门、**正下方**放橙门，把光标放到两门之间即可体验经典无限坠落循环；也能与黑洞/白洞、窗口弹珠台叠加组合！
+
+#### 5. 超速撞击玻璃裂纹（Glass Crack）
+- 当光标撞击屏幕边缘或窗口边缘的法向速度达到 **`>= 1800 px/s`** 时，会在撞击点程序化生成极简半透明几何折线裂纹（5～8 条主/次分支，尺寸与速度映射）。
+- 裂纹在 **1.8～2.5 秒**内从外向内缓慢淡出愈合，同时最多保留 **8 处**（超出淘汰最旧），完全点击穿透且可在设置面板/托盘及 `%APPDATA%\CursorDrift\settings.json`（`GlassCrackEnabled`，默认开启）独立开关。
+
+#### 6. 码字节奏推力（Type Pulse）
+- **隐私承诺（最高优先级）**：**严禁且绝不记录、存储、打印或传递任何具体按键/字符内容**！低级键盘钩子仅将普通硬件按键按下识别为“一次无内容的脉冲”，原子递增计数后立即放行（`<1 ms` 非阻塞）。
+- 默认关闭（可在设置面板/托盘一键启停，持久化为 `TypePulseEnabled`）：开启后每次击键会在光标处扩散一圈极细低透明度呼吸声波环；光标在物理模式移动时，会随近期击键频率轻微增亮拖尾，并可选施加极其柔和的顺向微扰推力，不影响正常打字与精确点击。
+
+#### 7. 三套预设、参数持久化与程序化音效
 - **`Ice Rink`（冰场滑行）**：较低阻尼，丝滑冰面漂移。
 - **`Pinball`（桌面弹珠台）**：重力弹珠 + 自动开启窗口边缘碰撞（连续撞击不同窗口会显示极简 `x2`、`x3` 连击提示，可在托盘或面板关闭）。
 - **`Zero-G`（零重力轨道）**：极低阻尼、高弹性，适合搭配微型黑洞甩轨道。
-- 当前预设、各模式独立物理滑块参数、静音、窗口弹珠台、白洞极性与互动反馈开关会自动原子保存至 `%APPDATA%\CursorDrift\settings.json`，损坏或缺失时自动回退默认配置；设置面板与托盘菜单均提供 **「恢复默认参数」**。
+- 当前预设、各模式独立物理滑块参数、静音、窗口弹珠台、白洞极性、互动反馈、玻璃裂纹与 `Type Pulse` 开关会自动原子保存至 `%APPDATA%\CursorDrift\settings.json`，损坏、缺失或旧版配置缺字段时自动回退默认值；设置面板与托盘菜单均提供 **「恢复默认参数」**。
 - 切换预设时物理参数会平滑过渡；撞墙/撞窗会实时合成 44.1 kHz PCM 闷响（音量与音高随撞击速度变化），无需任何外部音频文件，托盘与面板均提供一键静音开关。
 
 ### 快捷键一览
@@ -80,12 +96,13 @@ Add tactile physics to your Windows cursor — fling it across monitors, bounce 
 | `Ctrl + Alt + W` | `Ctrl + Alt + P`（冲突自动回退） | 开关窗口弹珠台（均冲突时仍可在托盘/面板切换） |
 | `Ctrl + Alt + G` | `Ctrl + Alt + B`（冲突自动回退） | 放置/移除黑洞或白洞（最多 3 颗，满 3 颗再按清空） |
 | `Ctrl + Alt + Shift + G` | `Ctrl + Alt + Shift + B`（冲突自动回退） | 以反向极性放置/移除力场（黑洞 ↔ 白洞） |
+| `Ctrl + Alt + T` | `Ctrl + Alt + Y`（冲突自动回退） | 放置蓝色入口门 → 放置橙色出口门 → 清除传送门对 |
 
 > 提示：透明覆盖层始终点击穿透，鼠标点击与滚轮仍作用于光标所在位置。需要精细操作时，请先按 `Ctrl + Alt + 0` 暂停。
 
 ### 技术与安全说明
 
-- 使用 Raw Input 读取鼠标相对位移；鼠标钩子仅拦截移动，键盘钩子仅识别 `F12`（不记录任何按键内容）。
+- 使用 Raw Input 读取鼠标相对位移；鼠标钩子仅拦截移动，键盘钩子仅识别 `F12`（启用 `Type Pulse` 时仅递增无内容脉冲计数，**绝不记录、存储或打印任何按键内容**）。
 - 若核心快捷键冲突、输入或物理线程卡顿超过 750 ms 或 Raw Input 流中断，程序会自动卸载钩子并安全退出。
 - 物理引擎以 120 Hz 固定步长运行，独立 WPF 覆盖层目标 60 Hz，支持多屏错位拼接与 PerMonitorV2 DPI。
 - 窗口边界通过独立后台线程（约 16.7 Hz）调用 Win32 `EnumWindows` + `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` 采集，自动排除自身窗口、任务栏与隐藏/穿透窗口；音频播放使用非阻塞 WinMM 独立线程，无音频设备时静默降级。
@@ -150,11 +167,27 @@ dotnet run --project tests/CursorDrift.Tests -c Release --no-build -- --window-t
 - **Orbit tip**:
   - Switch to the **`Zero-G`** preset, drop one Black Hole near the center of the screen, move ~150–250 px away, and flick **tangentially** to sling the cursor into a curved orbit; sweeping ~285° triggers a restrained `ORBIT` cue ring.
 
-#### 4. Presets, Persistent Settings & Procedural Audio
+#### 4. Screen Portals
+- **Cycle placement**: Press **`Ctrl + Alt + T`** (auto-falls back to **`Ctrl + Alt + Y`** on conflict; also available via tray/settings):
+  1. 1st press drops the **Blue** portal at the cursor;
+  2. 2nd press drops the **Orange** portal (pair activates);
+  3. 3rd press clears the pair.
+- Uses continuous segment-vs-disk collision detection (catches high-speed single-frame jumps), preserves speed magnitude with exit clearance, exit speed capping, and a **100 ms cooldown** to prevent infinite loops across multi-monitor desktops, accompanied by expanding dual ripples and a procedural whoosh synth (respects Mute).
+- **Infinite free-fall tip**: Switch to **`Gravity Bounce` (`Ctrl + Alt + 3`)**, drop the Blue portal near the top and the Orange portal directly below it, and let the cursor drop between them for a classic endless falling loop. Works alongside Gravity Wells and Window Pinball!
+
+#### 5. High-Speed Glass Crack
+- Normal edge/window impacts at **`>= 1800 px/s`** procedurally spawn a minimalist translucent polyline crack (5–8 primary/secondary branches, scaled by speed).
+- Cracks heal smoothly from the outer tips inward over **1.8–2.5 seconds**, capped at **8 concurrent cracks** (oldest evicted). Fully click-through and independently toggleable via UI or `GlassCrackEnabled` in `settings.json` (enabled by default).
+
+#### 6. Type Pulse
+- **Privacy guarantee**: **CursorDrift never records, stores, logs, or transmits any pressed key or character content.** When enabled, the low-level keyboard hook only increments a content-free atomic pulse counter on plain hardware key-downs and returns immediately (`<1 ms`).
+- Opt-in toggle (`TypePulseEnabled` in `settings.json`, **off by default**): emits a subtle, low-opacity breathing ring at the cursor, gently brightens the trail while moving, and applies a very soft forward cadence nudge without disrupting typing or clicking.
+
+#### 7. Presets, Persistent Settings & Procedural Audio
 - **`Ice Rink`**: Lower drag for smooth gliding across monitors.
 - **`Pinball`**: Gravity Bounce with Window Pinball enabled (bouncing across distinct windows shows a minimal `x2` / `x3` combo badge, toggleable in tray/panel).
 - **`Zero-G`**: Minimal drag and high elasticity, tuned for gravity well orbits.
-- Your active preset, per-mode slider values, mute state, Window Pinball, well polarity, and HUD feedback toggle are saved atomically to `%APPDATA%\CursorDrift\settings.json` (with safe fallback on missing/corrupt files), and you can reset anytime via **Reset Defaults**.
+- Your active preset, per-mode slider values, mute state, Window Pinball, well polarity, HUD feedback, Glass Crack, and Type Pulse toggles are saved atomically to `%APPDATA%\CursorDrift\settings.json` (with safe defaults on missing/corrupt files or older v0.4 configs), and you can reset anytime via **Reset Defaults**.
 - Parameters interpolate smoothly when switching presets. Impact thumps are synthesized in real time as 44.1 kHz 16-bit mono PCM (no external audio files), scaling pitch and volume with normal impact speed, with a one-click Mute toggle.
 
 ### Global Shortcuts
@@ -169,12 +202,13 @@ dotnet run --project tests/CursorDrift.Tests -c Release --no-build -- --window-t
 | `Ctrl + Alt + W` | `Ctrl + Alt + P` (on conflict) | Toggle **Window Pinball** (always available in tray/panel) |
 | `Ctrl + Alt + G` | `Ctrl + Alt + B` (on conflict) | Place / remove **Gravity Well** (max 3; 4th press clears all) |
 | `Ctrl + Alt + Shift + G` | `Ctrl + Alt + Shift + B` (on conflict) | Place / remove **opposite polarity** well (Black Hole ↔ White Hole) |
+| `Ctrl + Alt + T` | `Ctrl + Alt + Y` (on conflict) | Place Blue portal → place Orange portal → clear portal pair |
 
 > The transparent overlay is always click-through. Pause with `Ctrl + Alt + 0` whenever you need precision clicking.
 
 ### Safety & Architecture
 
-- Raw Input reads relative mouse counts; the mouse hook suppresses movement only, and the keyboard hook observes `F12` only (never logs keystrokes).
+- Raw Input reads relative mouse counts; the mouse hook suppresses movement only, and the keyboard hook observes `F12` only (when **Type Pulse** is enabled, it only increments a content-free atomic pulse counter and **never logs or stores any keystrokes**).
 - Core hotkey conflicts, thread stalls (>750 ms), or dropped Raw Input streams automatically unhook and exit safely.
 - 120 Hz fixed-step physics and a separate 60 Hz target WPF overlay with multi-monitor seam handling and PerMonitorV2 DPI.
 - A throttled background thread (~16.7 Hz) polls top-level windows via `EnumWindows` and `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`, filtering out CursorDrift itself, taskbars, and cloaked/transparent windows.
