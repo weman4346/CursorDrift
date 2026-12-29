@@ -20,7 +20,9 @@ internal static class WindowCollider
         bool HitY,
         Vector2 EdgeStart,
         Vector2 EdgeEnd,
-        long WindowId);
+        long WindowId,
+        SandboxTool? Tool = null,
+        Vector2 Surface = default);
 
     internal static Vector2 Move(
         MonitorBounds bounds,
@@ -43,20 +45,21 @@ internal static class WindowCollider
 
         float rebound = -Math.Clamp(elasticity, 0f, 1f);
         int zeroAdvanceHits = 0;
+        float timeLeft = (float)FixedStepClock.Step;
 
         for (int bounce = 0; bounce < MaxBounces; bounce++)
         {
-            if (displacement == Vector2.Zero)
-                return position;
-
-            bool hasObs = TryFindEarliestObstacleHit(obstacles, position, displacement, velocity, out var bestHit);
+            bool hasObs = TryFindEarliestObstacleHit(obstacles, position, displacement, velocity, timeLeft, out var bestHit);
             bool hasWall = bounds.TryFirstWallHit(position, displacement,
                 out float tWall, out Vector2 wallPos, out bool wallX, out bool wallY);
 
-            if (!hasObs)
-                return bounds.Move(position, displacement, ref velocity, elasticity, onImpact);
+            bool wallFirst = hasWall && (!hasObs || tWall < bestHit.T);
+            float fraction = wallFirst ? tWall : hasObs ? bestHit.T : 1;
+            SandboxPiece.ApplyFields(obstacles, position, displacement * fraction, timeLeft * fraction, ref velocity);
+            if (!hasObs && !hasWall)
+                return bounds.Clamp(position + displacement);
 
-            if (hasWall && tWall < bestHit.T)
+            if (wallFirst)
             {
                 position = wallPos;
                 if (onImpact is not null)
@@ -78,6 +81,7 @@ internal static class WindowCollider
                 }
                 if (rem <= MinAdvanceEps)
                     return position;
+                timeLeft *= rem;
                 displacement = (displacement * rem) * wallScale;
                 continue;
             }
@@ -85,9 +89,23 @@ internal static class WindowCollider
             position = bounds.Clamp(bestHit.Position);
             onImpact?.Invoke(new WallImpact(position, bestHit.Normal, velocity, bestHit.EdgeStart, bestHit.EdgeEnd, bestHit.WindowId));
 
-            var obsScale = new Vector2(bestHit.HitX ? rebound : 1f, bestHit.HitY ? rebound : 1f);
-            velocity *= obsScale;
             float remaining = 1f - bestHit.T;
+            timeLeft *= remaining;
+            if (bestHit.Tool is SandboxTool.Bumper or SandboxTool.Spinner or SandboxTool.Spring)
+            {
+                var n = bestHit.Normal;
+                float incoming = Vector2.Dot(velocity - bestHit.Surface, n);
+                float kick = bestHit.Tool == SandboxTool.Bumper ? 1200 : 360;
+                float outgoing = MathF.Max(kick, -incoming * 1.14f);
+                velocity = Motion.LimitSpeed(velocity + (outgoing - incoming) * n);
+                displacement = velocity * timeLeft;
+            }
+            else
+            {
+                var scale = new Vector2(bestHit.HitX ? rebound : 1f, bestHit.HitY ? rebound : 1f);
+                velocity *= scale;
+                displacement *= scale * remaining;
+            }
             zeroAdvanceHits = bestHit.T <= MinAdvanceEps ? zeroAdvanceHits + 1 : 0;
             if (zeroAdvanceHits >= MaxZeroAdvanceHits)
             {
@@ -96,7 +114,6 @@ internal static class WindowCollider
             }
             if (remaining <= MinAdvanceEps)
                 return position;
-            displacement = (displacement * remaining) * obsScale;
         }
 
         velocity = Vector2.Zero;
@@ -130,7 +147,7 @@ internal static class WindowCollider
 
         foreach (ref readonly var obs in obstacles)
         {
-            if (obs.IsEmpty) continue;
+            if (obs.IsEmpty || obs.IsField || obs.Tool is SandboxTool.Bumper or SandboxTool.Spinner) continue;
             if (position.X > obs.Left && position.X < obs.Right &&
                 position.Y <= obs.Top && obs.Top - position.Y <= probe &&
                 obs.Top < floorY)
@@ -147,6 +164,7 @@ internal static class WindowCollider
         Vector2 position,
         Vector2 displacement,
         Vector2 velocity,
+        float timeLeft,
         out ObstacleHit bestHit)
     {
         bool found = false;
@@ -154,7 +172,17 @@ internal static class WindowCollider
 
         foreach (ref readonly var obs in obstacles)
         {
-            if (obs.IsEmpty) continue;
+            if (obs.IsEmpty || obs.IsField) continue;
+            if (obs.Tool is SandboxTool.Bumper or SandboxTool.Spinner)
+            {
+                if (TrySpecial(obs, position, displacement, velocity, timeLeft, out var special) &&
+                    (!found || special.T < bestHit.T))
+                {
+                    bestHit = special;
+                    found = true;
+                }
+                continue;
+            }
             // Cursor starting inside this window passes through freely to prevent getting stuck.
             if (obs.ContainsInterior(position)) continue;
 
@@ -225,6 +253,11 @@ internal static class WindowCollider
                 hitY = enteringY;
             }
 
+            if (obs.Tool == SandboxTool.Platform)
+            {
+                if (!hitY || displacement.Y <= 0 || position.Y > obs.Top) continue;
+                hitX = false;
+            }
             var hitPos = position + displacement * t;
             if (hitX) hitPos.X = displacement.X > 0f ? obs.Left : obs.Right;
             if (hitY) hitPos.Y = displacement.Y > 0f ? obs.Top : obs.Bottom;
@@ -249,10 +282,44 @@ internal static class WindowCollider
             }
 
             found = true;
-            bestHit = new ObstacleHit(t, hitPos, normal, hitX, hitY, edgeStart, edgeEnd, obs.Identity);
+            bestHit = new ObstacleHit(t, hitPos, normal, hitX, hitY, edgeStart, edgeEnd, obs.Identity, obs.Tool);
         }
 
         return found;
+    }
+
+    private static bool TrySpecial(WindowRect obs, Vector2 p, Vector2 d, Vector2 velocity,
+        float dt, out ObstacleHit hit)
+    {
+        hit = default;
+        var r = p - obs.Center;
+        int radius = obs.Width / 2;
+        if (obs.Tool == SandboxTool.Bumper)
+        {
+            if (r.LengthSquared() < radius * radius || Vector2.Dot(d, r) >= 0 ||
+                !PortalTransit.SegmentIntersectsCircle(p, p + d, obs.Center, radius, out float t)) return false;
+            var n = Vector2.Normalize(p + d * t - obs.Center);
+            hit = new(t, obs.Center + n * (radius + 0.01f), n, false, false,
+                default, default, obs.Identity, obs.Tool);
+            return true;
+        }
+
+        // Sweep the relative motion in paddle coordinates. Over a 120 Hz step
+        // the paddle turns at most 0.018 radians. Its tangential speed transfers on impact.
+        if (r.LengthSquared() > (radius + 72) * (radius + 72)) return false;
+        Vector2 axis = obs.Axis, normal = new(-axis.Y, axis.X);
+        Vector2 Local(Vector2 v) => new(Vector2.Dot(v, axis), Vector2.Dot(v, normal));
+        Vector2 World(Vector2 v) => axis * v.X + normal * v.Y;
+        var surface = new Vector2(-r.Y, r.X) * SandboxPiece.Spin;
+        const int half = (int)SandboxPiece.HalfThickness;
+        ReadOnlySpan<WindowRect> paddle = [new(-radius, -half, radius, half)];
+        if (!TryFindEarliestObstacleHit(paddle, Local(r), Local(d - surface * dt),
+            Local(velocity - surface), dt, out var local)) return false;
+        var outward = World(local.Normal);
+        hit = new(local.T, p + d * local.T + outward * 0.02f, outward, false, false,
+            obs.Center + World(local.EdgeStart), obs.Center + World(local.EdgeEnd),
+            obs.Identity, obs.Tool, surface);
+        return true;
     }
 
     private static bool IsFinite(Vector2 v) => float.IsFinite(v.X) && float.IsFinite(v.Y);

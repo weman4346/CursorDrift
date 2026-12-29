@@ -60,6 +60,7 @@ internal sealed class PhysicsEngine(
         internal readonly MouseDelta Input = new();
         internal readonly IPhysicsMode Mode = CreateMode(kind, position);
         internal readonly MotionTrace Trace = new(kind, bounds, position);
+        internal Orbitals? Followers;
         internal long SeenPulse;
         internal TypePulseCadence Cadence;
         internal volatile PhysicsFrame? Latest;
@@ -95,6 +96,11 @@ internal sealed class PhysicsEngine(
 
     internal readonly ManualResetEvent StopSignal = new(false);
     internal readonly ManualResetEvent Ready = new(false);
+    internal volatile bool OrbitalsEnabled;
+    internal volatile SandboxBoard Sandbox = SandboxBoard.Empty;
+    private WindowRect[] _merged = [];
+    private double _sandboxSeconds;
+    internal double SandboxSeconds => Volatile.Read(ref _sandboxSeconds);
     internal bool Stopped => _stopped;
     internal bool Active => !_stopped && _session is not null;
     internal long Heartbeat => Interlocked.Read(ref _heartbeat);
@@ -234,7 +240,17 @@ internal sealed class PhysicsEngine(
         var mode = session.Mode;
         Vector2 before = mode.Position;
         Vector2 input = session.Input.Drain() / steps;
-        WindowRect[] obstacles = readObstacles?.Invoke() ?? [];
+        WindowRect[] windows = readObstacles?.Invoke() ?? [];
+        var board = Sandbox;
+        SandboxPiece[] pieces = board.Enabled ? board.Pieces : [];
+        WindowRect[] obstacles = windows;
+        if (pieces.Length != 0)
+        {
+            int length = pieces.Length + windows.Length;
+            if (_merged.Length != length) _merged = new WindowRect[length];
+            windows.CopyTo(_merged, pieces.Length);
+            obstacles = _merged;
+        }
         GravityWell[] wells = _wells;
         PortalState portals;
         lock (_stateGate) portals = _portals;
@@ -286,6 +302,12 @@ internal sealed class PhysicsEngine(
                 settings = _currentSettings;
             }
             stepTime = now - (steps - 1 - i) * FixedStepClock.Step;
+            if (pieces.Length > 0)
+            {
+                for (int j = 0; j < pieces.Length; j++)
+                    obstacles[j] = pieces[j].Shape(_sandboxSeconds);
+                Volatile.Write(ref _sandboxSeconds, _sandboxSeconds + FixedStepClock.Step);
+            }
             if (typePulseEnabled)
             {
                 int pulseNow = i == 0 ? newPulses : 0;
@@ -312,6 +334,17 @@ internal sealed class PhysicsEngine(
             else
             {
                 session.Trace.FinishStep(mode);
+            }
+            if (OrbitalsEnabled)
+            {
+                session.Followers ??= new Orbitals();
+                session.Trace.Satellites = session.Followers.Step(mode.Position, session.Bounds,
+                    obstacles, wells, crossed ? transit : null);
+            }
+            else if (session.Followers is not null)
+            {
+                session.Followers = null;
+                session.Trace.Satellites = null;
             }
         }
         if (session.Latest is { } previous && before == mode.Position &&

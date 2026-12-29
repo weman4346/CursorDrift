@@ -5,6 +5,41 @@ This log follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased] / 未发布
 
+## [v0.6.0] - 2026-12-29
+
+### 新增 / Added
+
+![卫星伴飞与桌面沙盒 / Orbitals and Desktop Sandbox](https://raw.githubusercontent.com/zqs534/CursorDrift/v0.6.0/docs/playground.gif)
+
+- **卫星伴飞**。按 `Ctrl+Alt+O` 开启三颗卫星。它们会撞墙反弹，受黑洞和白洞影响，穿过传送门时依次跟上。默认关闭。
+
+  **Orbitals**. Press `Ctrl+Alt+O` to launch three satellites. They bounce off walls, respond to gravity wells and follow you through portals one at a time. Off by default.
+
+- **桌面沙盒**。用普通挡板、超弹挡板、单向平台、弹射圆盘、减速区、加速带和旋转挡板搭建关卡。最多放置 24 个机关。支持预览、撤销和清空，关闭沙盒后仍保留布局。
+
+  **Desktop Sandbox**. Build with walls, spring walls, one-way platforms, bumpers, slow zones, boost strips and rotating paddles. Preview, undo or clear up to 24 pieces. Turning the sandbox off keeps your layout.
+
+### 试一试 / Try it
+
+按 `Ctrl+Alt+0` 暂停，从托盘选一个机关。按两次 `Ctrl+Alt+D` 定位，用 `Ctrl+Alt+Shift+D` 取消或移除，再按 `Ctrl+Alt+0` 恢复。快捷键冲突时，设置面板会显示备用键，也可以定时取点。
+
+Pause with `Ctrl+Alt+0`, choose a tool in the tray and press `Ctrl+Alt+D` at each end. Use `Ctrl+Alt+Shift+D` to cancel or remove a piece. Press `Ctrl+Alt+0` to resume. Check settings for fallback keys or use the two-second placement timer.
+
+**紧急退出 / Emergency exit** · **F12** / **Ctrl+Alt+Esc**
+
+### 下载与校验 / Download and verify
+
+- `CursorDrift-win-x64.exe` 自带运行时，推荐直接下载。Self-contained, recommended for Windows x64.
+- `CursorDrift-win-x64-net8-lite.exe` 功能相同，需预装 [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0)。Same features, requires the x64 .NET 8 Desktop Runtime.
+
+在 PowerShell 中运行下方命令，按文件名比对本页的 `SHA256SUMS.txt`。Run this in PowerShell and compare the hash with the matching filename in this release’s `SHA256SUMS.txt`.
+
+```powershell
+Get-FileHash .\CursorDrift-win-x64*.exe -Algorithm SHA256
+```
+
+[完整变更 / Full changelog](https://github.com/zqs534/CursorDrift/compare/v0.5.1...v0.6.0)
+
 ## [v0.5.1] - 2026-12-29
 
 ### 下载 / Downloads
@@ -114,7 +149,8 @@ Get-FileHash .\CursorDrift-win-x64*.exe -Algorithm SHA256
 
   Shipped a self-contained Windows x64 executable, emergency shortcuts and the MIT license.
 
-[Unreleased]: https://github.com/zqs534/CursorDrift/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/zqs534/CursorDrift/compare/v0.6.0...HEAD
+[v0.6.0]: https://github.com/zqs534/CursorDrift/compare/v0.5.1...v0.6.0
 [v0.5.1]: https://github.com/zqs534/CursorDrift/compare/v0.5.0...v0.5.1
 [v0.5.0]: https://github.com/zqs534/CursorDrift/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/zqs534/CursorDrift/compare/v0.3.1...v0.4.0

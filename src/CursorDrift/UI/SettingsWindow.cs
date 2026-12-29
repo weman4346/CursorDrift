@@ -21,6 +21,7 @@ internal sealed class SettingsWindow : Window
     private readonly TextBlock _frictionValue;
     private readonly TextBlock _elasticityValue;
     private readonly TextBlock _stiffnessValue;
+    private readonly CheckBox _orbitalsCheck;
     private readonly CheckBox _pinballCheck;
     private readonly CheckBox _glassCrackCheck;
     private readonly CheckBox _typePulseCheck;
@@ -28,6 +29,10 @@ internal sealed class SettingsWindow : Window
     private readonly CheckBox _pauseCheck;
     private readonly CheckBox _hudCheck;
     private readonly CheckBox _whiteHoleCheck;
+    private readonly CheckBox _sandboxCheck;
+    private readonly TextBlock _sandboxHint;
+    private readonly Button _mark, _undo, _clear;
+    private readonly Dictionary<SandboxTool, Button> _tools = new();
     private readonly TextBlock _portalStatus;
     private readonly Button _portalActionBtn;
     private readonly TextBlock _wellStatus;
@@ -49,7 +54,7 @@ internal sealed class SettingsWindow : Window
         var dangerBg = BrushOf(0x3a1d24);
         var dangerFg = BrushOf(0xff8e9e);
 
-        Title = "CursorDrift v0.5.1";
+        Title = "CursorDrift v0.6.0";
         Width = 384;
         Height = 690;
         ResizeMode = ResizeMode.NoResize;
@@ -72,7 +77,7 @@ internal sealed class SettingsWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "v0.5.1 · 物理光标控制",
+            Text = "v0.6.0 · 物理光标控制",
             FontSize = 11.5,
             Foreground = muted,
             Margin = new Thickness(0, 2, 0, 0)
@@ -174,6 +179,9 @@ internal sealed class SettingsWindow : Window
         // Toggles card
         var togglePanel = new StackPanel();
         togglePanel.Children.Add(SectionLabel("开关 Options", muted));
+        _orbitalsCheck = MakeCheck("卫星伴飞 Orbitals", fg);
+        _orbitalsCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleOrbitals(); };
+        togglePanel.Children.Add(_orbitalsCheck);
         _pinballCheck = MakeCheck("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", fg);
         _glassCrackCheck = MakeCheck("超速撞击玻璃裂纹 Glass Crack", fg);
         _typePulseCheck = MakeCheck("码字节奏推力 Type Pulse (不记录按键内容)", fg);
@@ -195,6 +203,47 @@ internal sealed class SettingsWindow : Window
         togglePanel.Children.Add(_muteCheck);
         togglePanel.Children.Add(_pauseCheck);
         root.Children.Add(Card(togglePanel, card, border));
+
+        var sandbox = new StackPanel();
+        _sandboxCheck = MakeCheck("桌面沙盒 Sandbox", fg);
+        _sandboxCheck.Click += (_, _) => { if (!_syncing) _input.PostToggleSandbox(); };
+        sandbox.Children.Add(_sandboxCheck);
+        var tools = new UniformGrid { Columns = 3, Margin = new Thickness(0, 6, 0, 2) };
+        Button ActionButton(string title, Action click, bool danger = false)
+        {
+            var button = new Button
+            {
+                Background = BrushOf(0x212a3e), Foreground = fg, BorderBrush = border,
+                Margin = new Thickness(2), Padding = new Thickness(2, 5, 2, 5), FontSize = 11.5,
+                Content = title, Cursor = System.Windows.Input.Cursors.Hand
+            };
+            var textColor = danger ? dangerFg : fg;
+            button.Foreground = textColor;
+            button.IsEnabledChanged += (_, _) =>
+            {
+                button.Foreground = button.IsEnabled ? textColor : BrushOf(0x454e60);
+                button.Opacity = button.IsEnabled ? 1 : 0.58;
+            };
+            button.Click += (_, _) => click();
+            return button;
+        }
+        foreach (var tool in Enum.GetValues<SandboxTool>())
+        {
+            var button = ActionButton(SandboxBoard.Names[(int)tool], () => _input.PostSandboxTool(tool));
+            _tools.Add(tool, button);
+            tools.Children.Add(button);
+        }
+        _undo = ActionButton("撤销", _input.PostUndo);
+        _clear = ActionButton("清空", _input.PostClearSandbox, danger: true);
+        tools.Children.Add(_undo);
+        tools.Children.Add(_clear);
+        sandbox.Children.Add(tools);
+        _sandboxHint = new TextBlock { Foreground = muted, FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 5) };
+        sandbox.Children.Add(_sandboxHint);
+        _mark = ActionButton("2 秒后取点", _input.PostTimedMark);
+        sandbox.Children.Add(_mark);
+        root.Children.Add(Card(sandbox, card, border));
 
         // Portals card
         var portalPanel = new DockPanel();
@@ -324,6 +373,28 @@ internal sealed class SettingsWindow : Window
         try
         {
             HighlightPreset(snap.ActivePreset);
+            var board = snap.Board;
+            _sandboxCheck.IsChecked = board.Enabled;
+            _sandboxCheck.Content = $"桌面沙盒 Sandbox   {board.Pieces.Length} / {SandboxBoard.Limit}";
+            foreach (var (tool, button) in _tools)
+                button.BorderBrush = tool == board.Tool ? _mark.Foreground : _clear.BorderBrush;
+            _undo.Content = board.Start.HasValue ? "取消起点" : "撤销";
+            _undo.IsEnabled = board.Start.HasValue || board.Pieces.Length > 0;
+            _clear.IsEnabled = _undo.IsEnabled;
+            _mark.IsEnabled = board.Pieces.Length < SandboxBoard.Limit;
+            _mark.Content = snap.MarkPending ? "正在等待取点 · 点击取消" :
+                $"2 秒后取{(board.Start.HasValue ? "终点" : "起点")} · 点击后移到桌面";
+            var tip = board.Tool switch
+            {
+                SandboxTool.Spinner or SandboxTool.Bumper => "先定圆心，再定半径（18–240 像素）",
+                SandboxTool.Boost => "取两个对角，沿起点到终点加速",
+                SandboxTool.Platform => "取左右两端，只拦截从上方落下的光标",
+                _ => "取矩形两个对角，横向或纵向可画细挡板"
+            };
+            _sandboxHint.Text = !_mark.IsEnabled ? "已达上限，撤销或移除机关后可继续放置。" :
+                $"{tip}。建议先暂停。\n{snap.PlaceKey ?? "下方按钮"} 取点 · {snap.RemoveKey ?? "撤销按钮"} 取消或移除";
+            _orbitalsCheck.Content = $"卫星伴飞 Orbitals ({snap.OrbitalsHotkey ?? "托盘/面板"})";
+            _orbitalsCheck.IsChecked = snap.OrbitalsEnabled;
             _pinballCheck.Content = snap.WindowPinballHotkey is { } pinballKey
                 ? $"窗口弹珠台 Window Pinball ({pinballKey})"
                 : "窗口弹珠台 Window Pinball (托盘/面板)";

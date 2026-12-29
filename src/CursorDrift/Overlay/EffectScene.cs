@@ -77,7 +77,10 @@ internal sealed class EffectScene
     internal float TrailBoost => _typePulseEnabled ? _typeCadence.Intensity : 0f;
     internal Vector2 Position { get; private set; }
     internal Vector2? Anchor { get; private set; }
-    internal bool Visible => _segments != 0 || _particles != 0 || _edgeCount != 0 || _wells.Length != 0 ||
+    internal OrbitalFrame? Satellites { get; private set; }
+    internal SandboxView Sandbox { get; private set; }
+    internal bool Visible => Sandbox.Board is { Pieces.Length: > 0 } or { Start: not null } ||
+        Satellites is not null || _segments != 0 || _particles != 0 || _edgeCount != 0 || _wells.Length != 0 ||
         _portals.Count != 0 || _portalRippleCount != 0 ||
         (_glassCrackEnabled && _crackCount != 0) ||
         (_typePulseEnabled && _typeRingCount != 0) ||
@@ -101,8 +104,11 @@ internal sealed class EffectScene
         PortalState portals = default,
         bool glassCrackEnabled = false,
         bool typePulseEnabled = false,
-        long typePulseSequence = 0)
+        long typePulseSequence = 0,
+        SandboxView sandbox = default)
     {
+        Sandbox = sandbox;
+        Satellites = source?.Satellites;
         _hudEnabled = hudEnabled;
         _glassCrackEnabled = glassCrackEnabled;
         _typePulseEnabled = typePulseEnabled;

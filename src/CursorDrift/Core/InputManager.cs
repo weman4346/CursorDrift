@@ -16,6 +16,7 @@ internal readonly record struct AppStatusSnapshot(
     bool AudioMuted,
     PhysicsSettings CurrentSettings,
     PhysicsSettings TargetSettings,
+    SandboxBoard Board,
     string? WindowPinballHotkey = null,
     string? GravityWellHotkey = null,
     WellPolarity WellPolarity = WellPolarity.BlackHole,
@@ -24,13 +25,19 @@ internal readonly record struct AppStatusSnapshot(
     int PortalCount = 0,
     string? PortalHotkey = null,
     bool GlassCrackEnabled = true,
-    bool TypePulseEnabled = false);
+    bool TypePulseEnabled = false,
+    bool OrbitalsEnabled = false,
+    string? OrbitalsHotkey = null,
+    string? PlaceKey = null,
+    string? RemoveKey = null,
+    bool MarkPending = false);
 
 internal sealed class InputManager
 {
     private const int FrameMessage = 0x8001, StopMessage = 0x8002, CommandMessage = 0x8003;
     private const int BrakeId = 1, ToggleId = 2, IceId = 3, SpringId = 4, GravityId = 5,
-        WindowPinballId = 6, GravityWellId = 7, GravityWellAltId = 8, PortalId = 9;
+        WindowPinballId = 6, GravityWellId = 7, GravityWellAltId = 8, PortalId = 9, OrbitalsId = 10,
+        PlaceId = 11, RemoveId = 12;
     private const int StallLimitMs = 750;
     private static readonly (int Id, int Key)[] RequiredShortcuts =
     [
@@ -45,7 +52,10 @@ internal sealed class InputManager
         (WindowPinballId, 0, ['W', 'P']),
         (GravityWellId, 0, ['G', 'B']),
         (GravityWellAltId, MOD_SHIFT, ['G', 'B']),
-        (PortalId, 0, ['T', 'Y'])
+        (PortalId, 0, ['T', 'Y']),
+        (OrbitalsId, 0, ['O', 'I']),
+        (PlaceId, 0, ['D', 'K']),
+        (RemoveId, MOD_SHIFT, ['D', 'K'])
     ];
 
     // LL hooks are delivered on the installing thread. Keep delegates rooted
@@ -78,6 +88,9 @@ internal sealed class InputManager
     private volatile string? _wellHotkey;
     private volatile string? _wellAltHotkey;
     private volatile string? _portalHotkey;
+    private volatile string? _orbitalsHotkey;
+    private volatile string? _placeKey, _removeKey;
+    private long _markDue;
     private MouseStreamGuard _stream;
 
     internal InputManager(
@@ -106,6 +119,8 @@ internal sealed class InputManager
         _windowPinball = initial.WindowPinball;
         _hudFeedbackEnabled = initial.HudFeedbackEnabled;
         _glassCrackEnabled = initial.GlassCrackEnabled;
+        _engine.Sandbox = new SandboxBoard(initial.SandboxPieces, Enabled: initial.SandboxEnabled);
+        _engine.OrbitalsEnabled = initial.OrbitalsEnabled;
         _typePulseEnabled = initial.TypePulseEnabled;
         _fallbackMuted = initial.AudioMuted;
         if (_audio is not null) _audio.Muted = initial.AudioMuted;
@@ -201,6 +216,7 @@ internal sealed class InputManager
         AudioMuted,
         _engine.CurrentSettings,
         _engine.TargetSettings,
+        _engine.Sandbox,
         _pinballHotkey,
         _wellHotkey,
         CurrentWellPolarity,
@@ -209,8 +225,38 @@ internal sealed class InputManager
         _engine.Portals.Count,
         _portalHotkey,
         _glassCrackEnabled,
-        _typePulseEnabled);
+        _typePulseEnabled,
+        _engine.OrbitalsEnabled,
+        _orbitalsHotkey,
+        _placeKey,
+        _removeKey,
+        Interlocked.Read(ref _markDue) != 0);
 
+    internal SandboxView ReadSandbox()
+    {
+        var board = _engine.Sandbox;
+        if (_engine.Stopped || !board.Enabled) return default;
+        return new(board, board.Start.HasValue ? _devices.GetPosition() : default, _engine.SandboxSeconds);
+    }
+
+    private void Edit(SandboxBoard next)
+    {
+        Interlocked.Exchange(ref _markDue, 0);
+        var old = _engine.Sandbox;
+        _engine.Sandbox = next;
+        if (old.Pieces != next.Pieces || old.Enabled != next.Enabled) SaveConfig();
+    }
+
+    internal void PostSandboxTool(SandboxTool tool) => PostCommand(() =>
+        Edit(_engine.Sandbox with { Tool = tool, Start = null, Enabled = true }));
+    internal void PostToggleSandbox() => PostCommand(() =>
+        Edit(_engine.Sandbox with { Enabled = !_engine.Sandbox.Enabled, Start = null }));
+    internal void PostUndo() => PostCommand(() => Edit(_engine.Sandbox.Undo()));
+    internal void PostClearSandbox() => PostCommand(() => Edit(_engine.Sandbox with { Pieces = [], Start = null }));
+    internal void PostTimedMark() => PostCommand(() =>
+        Interlocked.Exchange(ref _markDue, _markDue == 0 ? Environment.TickCount64 + 2000 : 0));
+
+    internal void PostToggleOrbitals() => PostCommand(() => Shortcut(OrbitalsId));
     internal void PostTogglePause() => PostCommand(() => Shortcut(ToggleId));
     internal void PostSetMode(ModeKind kind) => PostCommand(() => SetMode(kind));
     internal void PostApplyPreset(PresetKind preset) => PostCommand(() => ApplyPreset(preset));
@@ -312,6 +358,11 @@ internal sealed class InputManager
             long now = Environment.TickCount64;
             Interlocked.Exchange(ref _inputHeartbeat, now);
             if (_engine.Active && _stream.TimedOut(now)) Stop();
+            if (!_engine.Stopped && _markDue != 0 && now >= _markDue)
+            {
+                try { Shortcut(PlaceId); }
+                catch (Exception ex) { Fail(ex); }
+            }
             if (_engine.Stopped) Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Send);
         };
         try
@@ -337,6 +388,9 @@ internal sealed class InputManager
                 if (id == WindowPinballId) _pinballHotkey = bound;
                 else if (id == GravityWellId) _wellHotkey = bound;
                 else if (id == GravityWellAltId) _wellAltHotkey = bound;
+                else if (id == PlaceId) _placeKey = bound;
+                else if (id == RemoveId) _removeKey = bound;
+                else if (id == OrbitalsId) _orbitalsHotkey = bound;
                 else if (id == PortalId) _portalHotkey = bound;
             }
             rawRegistered = _devices.RegisterMouse(_window);
@@ -361,6 +415,9 @@ internal sealed class InputManager
             _pinballHotkey = null;
             _wellHotkey = null;
             _wellAltHotkey = null;
+            _placeKey = _removeKey = null;
+            Interlocked.Exchange(ref _markDue, 0);
+            _orbitalsHotkey = null;
             _portalHotkey = null;
             _window = 0;
             source.RemoveHook(WindowProc);
@@ -404,6 +461,17 @@ internal sealed class InputManager
             case WindowPinballId: SetWindowPinball(!_windowPinball, save: true); return;
             case GravityWellId: ToggleGravityWell(invertPolarity: false); return;
             case GravityWellAltId: ToggleGravityWell(invertPolarity: true); return;
+            case PlaceId:
+                Edit(_engine.Sandbox.Place(_devices.GetPosition(), _engine.SandboxSeconds));
+                return;
+            case RemoveId:
+                if (_engine.Sandbox.Enabled)
+                    Edit(_engine.Sandbox.RemoveAt(_devices.GetPosition(), _engine.SandboxSeconds));
+                return;
+            case OrbitalsId:
+                _engine.OrbitalsEnabled = !_engine.OrbitalsEnabled;
+                SaveConfig();
+                return;
             case PortalId: CyclePortal(); return;
         }
     }
@@ -466,6 +534,9 @@ internal sealed class InputManager
         CurrentWellPolarity = WellPolarity.BlackHole;
         _hudFeedbackEnabled = true;
         _glassCrackEnabled = true;
+        Interlocked.Exchange(ref _markDue, 0);
+        _engine.Sandbox = _engine.Sandbox with { Start = null, Enabled = false };
+        _engine.OrbitalsEnabled = false;
         _typePulseEnabled = false;
         _engine.SetTypePulseEnabled(false);
         _fallbackMuted = false;
@@ -494,6 +565,9 @@ internal sealed class InputManager
             WellPolarity = CurrentWellPolarity,
             HudFeedbackEnabled = _hudFeedbackEnabled,
             GlassCrackEnabled = _glassCrackEnabled,
+            SandboxPieces = _engine.Sandbox.Pieces,
+            SandboxEnabled = _engine.Sandbox.Enabled,
+            OrbitalsEnabled = _engine.OrbitalsEnabled,
             TypePulseEnabled = _typePulseEnabled,
             ModeSettings = map
         });
@@ -539,6 +613,7 @@ internal sealed class InputManager
                     Shortcut((int)wParam);
                     break;
                 case WM_DISPLAYCHANGE:
+                    Edit(_engine.Sandbox with { Start = null });
                     if (_engine.Active) Activate();
                     break;
                 case CommandMessage:

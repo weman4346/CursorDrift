@@ -32,6 +32,7 @@ internal sealed class OverlayHost : IDisposable
     private readonly Func<bool>? _readGlassCrackEnabled;
     private readonly Func<bool>? _readTypePulseEnabled;
     private readonly Func<long>? _readTypePulseSequence;
+    private readonly Func<SandboxView>? _readSandbox;
     private readonly Action<Exception> _fail;
     private readonly TaskCompletionSource<DispatcherFrame> _ready =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -46,7 +47,8 @@ internal sealed class OverlayHost : IDisposable
         Func<PortalState>? readPortals = null,
         Func<bool>? readGlassCrackEnabled = null,
         Func<bool>? readTypePulseEnabled = null,
-        Func<long>? readTypePulseSequence = null)
+        Func<long>? readTypePulseSequence = null,
+        Func<SandboxView>? readSandbox = null)
     {
         _read = read;
         _readWells = readWells;
@@ -55,6 +57,7 @@ internal sealed class OverlayHost : IDisposable
         _readGlassCrackEnabled = readGlassCrackEnabled;
         _readTypePulseEnabled = readTypePulseEnabled;
         _readTypePulseSequence = readTypePulseSequence;
+        _readSandbox = readSandbox;
         _fail = fail;
         _thread = new Thread(Run) { IsBackground = true, Name = "CursorDrift overlay" };
         _thread.SetApartmentState(ApartmentState.STA);
@@ -73,7 +76,7 @@ internal sealed class OverlayHost : IDisposable
             var frame = new DispatcherFrame();
             using var renderer = new OverlayRenderer(
                 _read, _readWells, _readHudEnabled,
-                _readPortals, _readGlassCrackEnabled, _readTypePulseEnabled, _readTypePulseSequence);
+                _readPortals, _readGlassCrackEnabled, _readTypePulseEnabled, _readTypePulseSequence, _readSandbox);
             _ready.SetResult(frame);
             if (!_stopping) Dispatcher.PushFrame(frame);
             if (!_stopping) _fail(new InvalidOperationException("覆盖层消息循环意外退出。"));
@@ -103,6 +106,7 @@ internal sealed class OverlayRenderer : IDisposable
     private readonly Func<bool>? _readGlassCrackEnabled;
     private readonly Func<bool>? _readTypePulseEnabled;
     private readonly Func<long>? _readTypePulseSequence;
+    private readonly Func<SandboxView>? _readSandbox;
     private readonly List<OverlaySurface> _surfaces = new();
     private readonly DrawingGroup _drawing = new();
     private readonly EffectScene _scene = new();
@@ -122,7 +126,8 @@ internal sealed class OverlayRenderer : IDisposable
         Func<PortalState>? readPortals = null,
         Func<bool>? readGlassCrackEnabled = null,
         Func<bool>? readTypePulseEnabled = null,
-        Func<long>? readTypePulseSequence = null)
+        Func<long>? readTypePulseSequence = null,
+        Func<SandboxView>? readSandbox = null)
     {
         _read = read;
         _readWells = readWells;
@@ -131,6 +136,7 @@ internal sealed class OverlayRenderer : IDisposable
         _readGlassCrackEnabled = readGlassCrackEnabled;
         _readTypePulseEnabled = readTypePulseEnabled;
         _readTypePulseSequence = readTypePulseSequence;
+        _readSandbox = readSandbox;
         _tick = Tick;
         try
         {
@@ -191,7 +197,8 @@ internal sealed class OverlayRenderer : IDisposable
             _readPortals?.Invoke() ?? default,
             _readGlassCrackEnabled?.Invoke() ?? true,
             _readTypePulseEnabled?.Invoke() ?? false,
-            _readTypePulseSequence?.Invoke() ?? 0);
+            _readTypePulseSequence?.Invoke() ?? 0,
+            _readSandbox?.Invoke() ?? default);
         if (!_drawn && !_scene.Visible) return;
         _drawn = _scene.Visible;
 

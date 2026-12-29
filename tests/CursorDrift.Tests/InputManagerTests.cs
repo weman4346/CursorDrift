@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CursorDrift.Core;
+using CursorDrift.Physics;
 using static CursorDrift.Core.NativeMethods;
 
 namespace CursorDrift.Tests;
@@ -16,7 +17,7 @@ internal static class InputManagerTests
         ShortcutConflict, RawFailure, MouseHookFailure, ReleaseFailure, OutputFailure,
         F12, Backup, PauseResume, RelativeInput, StalledPump,
         WindowPinballToggle, GravityWellToggle, PinballFallback, OptionalShortcutsAllConflict,
-        GravityWellAltPolarity, PortalToggle, PortalFallback
+        GravityWellAltPolarity, PortalToggle, PortalFallback, SandboxFallback
     }
 
     public static void Run()
@@ -26,7 +27,8 @@ internal static class InputManagerTests
             using var devices = new FakeDevices(scenario);
             using var store = scenario is Scenario.F12 or Scenario.Backup
                 ? new UserConfigStore(System.IO.Path.GetTempFileName()) : null;
-            store?.SaveAtomic(new UserConfig { TypePulseEnabled = true });
+            store?.SaveAtomic(new UserConfig { TypePulseEnabled = true, OrbitalsEnabled = true,
+                SandboxPieces = [new(SandboxTool.Wall, 100, 100, 300, 150)] });
             var app = new InputManager(devices, configStore: store);
             if (store is not null) Check.True(app.TypePulseEnabled, "Brake tested with pulse enabled");
             Exception? failure = null;
@@ -55,6 +57,9 @@ internal static class InputManagerTests
             Check.True(expected is null ? failure is null : failure?.Message.Contains(expected) == true,
                 $"{scenario}: expected {expected ?? "success"}, got {failure}");
             devices.Verify();
+            if (scenario == Scenario.SandboxFallback)
+                Check.True(app.Snapshot() is { OrbitalsEnabled: true, Board.Pieces.Length: 1, Board.Start: null },
+                    "Fallback shortcuts can edit a paused board and toggle orbitals");
             if (scenario == Scenario.F12)
                 Check.True(app.TypePulseSequence == FakeDevices.PulseCount,
                     "Only synthetic ordinary presses counted before F12");
@@ -79,8 +84,9 @@ internal static class InputManagerTests
         {
             if (scenario == Scenario.ShortcutConflict && key == '2') return false;
             if (scenario == Scenario.PinballFallback && key == 'W') return false;
+            if (scenario == Scenario.SandboxFallback && key is 'O' or 'D') return false;
             if (scenario == Scenario.PortalFallback && key == 'T') return false;
-            if (scenario == Scenario.OptionalShortcutsAllConflict && key is 'W' or 'P' or 'G' or 'B' or 'T' or 'Y') return false;
+            if (scenario == Scenario.OptionalShortcutsAllConflict && key is 'W' or 'P' or 'G' or 'B' or 'T' or 'Y' or 'O' or 'I' or 'D' or 'K') return false;
             _shortcuts.Add((key, extraModifiers), id);
             return true;
         }
@@ -162,6 +168,15 @@ internal static class InputManagerTests
                         PostShortcut('G', MOD_SHIFT);
                         PostShortcut(VK_ESCAPE);
                         break;
+                    case Scenario.SandboxFallback:
+                        PostShortcut('0');
+                        PostShortcut('I');
+                        PostShortcut('K');
+                        PostShortcut('K', MOD_SHIFT);
+                        PostShortcut('K');
+                        PostShortcut('K');
+                        PostShortcut(VK_ESCAPE);
+                        break;
                     case Scenario.PortalToggle:
                         PostShortcut('T');
                         PostShortcut(VK_ESCAPE);
@@ -175,6 +190,7 @@ internal static class InputManagerTests
                     default: PostMessage(_target, WM_INPUT, 1, 0); break;
                 }
             }
+            if (scenario == Scenario.SandboxFallback) return new(_activations * 40, 300);
             return new(-100, 300);
         }
 
@@ -242,7 +258,7 @@ internal static class InputManagerTests
                 Scenario.PinballFallback => _droppedMouse && _writes == 0,
                 Scenario.OptionalShortcutsAllConflict => _droppedMouse && _writes == 0,
                 Scenario.GravityWellAltPolarity => _droppedMouse && _writes == 0,
-                Scenario.PortalToggle or Scenario.PortalFallback => _droppedMouse && _writes == 0,
+                Scenario.SandboxFallback or Scenario.PortalToggle or Scenario.PortalFallback => _droppedMouse && _writes == 0,
                 _ => false
             }, $"{scenario}: expected safety or movement behavior");
         }

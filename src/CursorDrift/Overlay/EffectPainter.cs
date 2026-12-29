@@ -61,8 +61,23 @@ internal static class EffectPainter
     private static readonly Pen[] CrackSecondary = Ramp(t => Stroke(0xe2f5ff, t * 0.50, 0.7));
     private static readonly Pen[] TypePulsePens = Ramp(t => Stroke(0x82eaff, t * 0.32, 1.05));
 
+    private static readonly Brush[] MoonHalos =
+        [Halo(0x91fcff, 0x208eff), Halo(0xf1aaff, 0x8228fc), Halo(0xffe985, 0xff7230)];
+    private static readonly Pen[] MoonTails =
+        [Stroke(0x66eaff, 0.68, 2), Stroke(0xd48cff, 0.68, 2), Stroke(0xffbc68, 0.68, 2)];
+
+    private static void DrawSatellite(DrawingContext dc, Satellite body, int index)
+    {
+        var p = PointAt(body.Position);
+        var tail = body.Velocity * (23f / (245f + body.Velocity.Length()));
+        dc.DrawLine(MoonTails[index], PointAt(body.Position - tail), p);
+        dc.DrawEllipse(MoonHalos[index], null, p, 13, 13);
+        dc.DrawEllipse(Brushes.White, MoonTails[index], p, 2.4, 2.4);
+    }
+
     internal static void Draw(DrawingContext dc, EffectScene scene, double now)
     {
+        SandboxPainter.Draw(dc, scene.Sandbox);
         foreach (ref readonly GlassCrack crack in scene.GlassCracks)
             DrawGlassCrack(dc, crack, now);
         foreach (ref readonly GravityWell well in scene.Wells)
@@ -86,6 +101,12 @@ internal static class EffectPainter
                 _ => Ice
             };
             DrawTrail(dc, scene.Trail, palette, now, scene.TrailBoost);
+        }
+        if (scene.Satellites is { } moons)
+        {
+            DrawSatellite(dc, moons.Cyan, 0);
+            DrawSatellite(dc, moons.Violet, 1);
+            DrawSatellite(dc, moons.Gold, 2);
         }
         if (scene.Anchor is { } hand) DrawWire(dc, scene.Position, hand);
         foreach (ref readonly Spark spark in scene.Sparks) DrawSpark(dc, spark, now);

@@ -32,6 +32,7 @@ internal static class Program
             WindowColliderTests.Run();
             GravityWellTests.Run();
             PortalTests.Run();
+            PlaygroundTests.Run();
             GlassCrackAndTypePulseTests.Run();
             PresetAndAudioTests.Run();
             UserConfigTests.Run();

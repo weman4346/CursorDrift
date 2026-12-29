@@ -180,7 +180,7 @@ internal static class PortalTransit
             Vector2.DistanceSquared(pixel, exit) <= radius * radius ||
             Vector2.DistanceSquared(pixel, entry) <= radius * radius) return false;
         foreach (var window in obstacles)
-            if (window.ContainsInterior(point) || window.ContainsInterior(pixel)) return false;
+            if (!window.IsField && (window.Covers(point) || window.Covers(pixel))) return false;
         return true;
     }
 

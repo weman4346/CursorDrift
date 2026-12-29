@@ -119,6 +119,9 @@ internal static class OverlayWindowTests
         var screen = bounds.Screens[0];
         int changes = 0;
         var engine = new PhysicsEngine(() => Interlocked.Increment(ref changes));
+        engine.OrbitalsEnabled = true;
+        engine.Sandbox = new([new(SandboxTool.Spinner, screen.Left + 150, screen.Top + 150,
+            screen.Left + 230, screen.Top + 150)]);
         engine.Activate(ModeKind.IceDrift, bounds, (screen.Min + screen.Max) / 2);
         var watch = Stopwatch.StartNew();
         int count = 0, firstChange = 0, lastChange = 0;
@@ -142,7 +145,8 @@ internal static class OverlayWindowTests
             }
             return engine.Trace;
         }
-        using var renderer = new OverlayRenderer(Read);
+        using var renderer = new OverlayRenderer(Read, readSandbox: () =>
+            new SandboxView(engine.Sandbox, default, engine.SandboxSeconds));
         var worker = Task.Factory.StartNew(engine.Run, CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try

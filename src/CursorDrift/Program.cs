@@ -31,7 +31,8 @@ internal static class Program
                 () => input.Portals,
                 () => input.GlassCrackEnabled,
                 () => input.TypePulseEnabled,
-                () => input.TypePulseSequence);
+                () => input.TypePulseSequence,
+                input.ReadSandbox);
             overlay.Start();
             using var tray = new TrayHost(input);
             tray.Start();

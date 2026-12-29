@@ -1,15 +1,33 @@
 using System.Numerics;
+using CursorDrift.Physics;
 using System.Runtime.InteropServices;
 using static CursorDrift.Core.NativeMethods;
 
 namespace CursorDrift.Core;
 
-internal readonly record struct WindowRect(int Left, int Top, int Right, int Bottom, nint Handle = 0)
+internal readonly record struct WindowRect(int Left, int Top, int Right, int Bottom, nint Handle = 0,
+    SandboxTool? Tool = null, float Angle = 0)
 {
     internal int Width => Right - Left;
     internal int Height => Bottom - Top;
     internal bool IsEmpty => Right <= Left || Bottom <= Top;
     internal long Identity => Handle != 0 ? (long)Handle : HashCode.Combine(Left, Top, Right, Bottom);
+    internal Vector2 Center => new(Left + Width * 0.5f, Top + Height * 0.5f);
+    internal Vector2 Axis => new(MathF.Cos(Angle), MathF.Sin(Angle));
+    internal bool IsField => Tool is SandboxTool.Slow or SandboxTool.Boost;
+    internal bool Covers(Vector2 p, float margin = 0)
+    {
+        if (Tool == SandboxTool.Bumper)
+            return Vector2.Distance(p, Center) < Width * 0.5f + margin;
+        if (Tool == SandboxTool.Spinner)
+        {
+            var v = p - Center;
+            var axis = Axis;
+            return MathF.Abs(Vector2.Dot(v, axis)) < Width * 0.5f + margin &&
+                MathF.Abs(Vector2.Dot(v, new Vector2(-axis.Y, axis.X))) < SandboxPiece.HalfThickness + margin;
+        }
+        return p.X > Left - margin && p.X < Right + margin && p.Y > Top - margin && p.Y < Bottom + margin;
+    }
     internal bool ContainsInterior(Vector2 p) =>
         p.X > Left && p.X < Right && p.Y > Top && p.Y < Bottom;
 }

@@ -35,6 +35,9 @@ internal static class UserConfigTests
                 WellPolarity = WellPolarity.WhiteHole,
                 HudFeedbackEnabled = false,
                 GlassCrackEnabled = false,
+                SandboxPieces = [new(SandboxTool.Spinner, -60, 100, 40, 100)],
+                SandboxEnabled = false,
+                OrbitalsEnabled = true,
                 TypePulseEnabled = true,
                 ModeSettings = new Dictionary<ModeKind, ModeSettingsRecord>
                 {
@@ -49,6 +52,9 @@ internal static class UserConfigTests
             Check.True(Directory.GetFiles(dir, "*.tmp").Length == 0, "No leftover temp files");
 
             var loaded = store.Load();
+            Check.True(!loaded.SandboxEnabled && loaded.SandboxPieces.SequenceEqual(original.SandboxPieces),
+                "Sandbox layout and visibility round trip");
+            Check.True(loaded.OrbitalsEnabled, "Orbitals preference round trips");
             Check.True(loaded.ActiveMode == ModeKind.SpringCursor, "ActiveMode round-trips");
             Check.True(loaded.ActivePreset == PresetKind.ZeroG, "ActivePreset round-trips");
             Check.True(loaded.WindowPinball, "WindowPinball round-trips");
@@ -90,10 +96,13 @@ internal static class UserConfigTests
 
             File.WriteAllText(corrupt, """
                 {"ActiveMode":"SpringCursor","audiomuted":true,"GlassCrackEnabled":null,
-                 "TypePulseEnabled":"true","WellPolarity":"invalid",
+                 "SandboxPieces":[null,{"Tool":"Bad"},{"Tool":"Slow","X":0,"Y":0,"EndX":100,"EndY":50}],
+                 "OrbitalsEnabled":"oops","TypePulseEnabled":"true","WellPolarity":"invalid",
                  "ModeSettings":{"IceDrift":{"Friction":3,"Elasticity":"bad"},"unknown":42}}
                 """);
             var repaired = corruptStore.Load();
+            Check.True(!repaired.OrbitalsEnabled && repaired.SandboxPieces is [{ Tool: SandboxTool.Slow }],
+                "Malformed parts are ignored without losing the rest of the board");
             var ice = repaired.GetModeSettings(ModeKind.IceDrift);
             Check.True(repaired.ActiveMode == ModeKind.SpringCursor && repaired.AudioMuted &&
                 repaired.GlassCrackEnabled && !repaired.TypePulseEnabled &&

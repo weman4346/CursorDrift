@@ -31,6 +31,9 @@ internal sealed class UserConfig
     public WellPolarity WellPolarity { get; set; } = WellPolarity.BlackHole;
     public bool HudFeedbackEnabled { get; set; } = true;
     public bool GlassCrackEnabled { get; set; } = true;
+    public SandboxPiece[] SandboxPieces { get; set; } = [];
+    public bool SandboxEnabled { get; set; } = true;
+    public bool OrbitalsEnabled { get; set; }
     public bool TypePulseEnabled { get; set; }
     public Dictionary<ModeKind, ModeSettingsRecord> ModeSettings { get; set; } = CreateDefaultModeSettings();
 
@@ -78,6 +81,9 @@ internal sealed class UserConfig
             WellPolarity = polarity,
             HudFeedbackEnabled = HudFeedbackEnabled,
             GlassCrackEnabled = GlassCrackEnabled,
+            SandboxEnabled = SandboxEnabled,
+            SandboxPieces = (SandboxPieces ?? []).Where(p => p.Valid).Take(SandboxBoard.Limit).ToArray(),
+            OrbitalsEnabled = OrbitalsEnabled,
             TypePulseEnabled = TypePulseEnabled,
             ModeSettings = modes
         };
@@ -141,6 +147,23 @@ internal sealed class UserConfigStore : IDisposable
             config.WellPolarity = Read(root, nameof(config.WellPolarity), config.WellPolarity);
             config.HudFeedbackEnabled = Read(root, nameof(config.HudFeedbackEnabled), config.HudFeedbackEnabled);
             config.GlassCrackEnabled = Read(root, nameof(config.GlassCrackEnabled), config.GlassCrackEnabled);
+            config.SandboxEnabled = Read(root, nameof(config.SandboxEnabled), true);
+            var pieces = Read(root, nameof(config.SandboxPieces), default(JsonElement));
+            if (pieces.ValueKind == JsonValueKind.Array)
+            {
+                var valid = new List<SandboxPiece>();
+                foreach (var item in pieces.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var piece = new SandboxPiece(Read(item, "Tool", (SandboxTool)(-1)),
+                        Read(item, "X", int.MinValue), Read(item, "Y", int.MinValue),
+                        Read(item, "EndX", int.MinValue), Read(item, "EndY", int.MinValue));
+                    if (piece.Valid) valid.Add(piece);
+                    if (valid.Count == SandboxBoard.Limit) break;
+                }
+                config.SandboxPieces = valid.ToArray();
+            }
+            config.OrbitalsEnabled = Read(root, nameof(config.OrbitalsEnabled), false);
             config.TypePulseEnabled = Read(root, nameof(config.TypePulseEnabled), config.TypePulseEnabled);
 
             var modes = Read(root, nameof(config.ModeSettings), default(JsonElement));

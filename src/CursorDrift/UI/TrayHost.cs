@@ -52,6 +52,7 @@ internal sealed class TrayHost : IDisposable
             var iceModeItem = new ToolStripMenuItem("冰面漂移 (Ctrl+Alt+1)", null, (_, _) => _input.PostSetMode(ModeKind.IceDrift));
             var springModeItem = new ToolStripMenuItem("橡皮筋牵引 (Ctrl+Alt+2)", null, (_, _) => _input.PostSetMode(ModeKind.SpringCursor));
             var gravityModeItem = new ToolStripMenuItem("重力弹珠 (Ctrl+Alt+3)", null, (_, _) => _input.PostSetMode(ModeKind.GravityBounce));
+            var orbitalsItem = new ToolStripMenuItem("卫星伴飞 Orbitals", null, (_, _) => _input.PostToggleOrbitals());
             var pinballToggleItem = new ToolStripMenuItem("窗口弹珠台 Window Pinball (Ctrl+Alt+W)", null, (_, _) => _input.PostToggleWindowPinball());
             var portalToggleItem = new ToolStripMenuItem("放置蓝色入口门 (Ctrl+Alt+T)", null, (_, _) => _input.PostTogglePortal());
             var wellToggleItem = new ToolStripMenuItem("放置/移除黑洞 (Ctrl+Alt+G)", null, (_, _) => _input.PostToggleGravityWell());
@@ -68,6 +69,23 @@ internal sealed class TrayHost : IDisposable
             var modeMenu = new ToolStripMenuItem("物理模式 Mode");
             modeMenu.DropDownItems.AddRange([iceModeItem, springModeItem, gravityModeItem]);
 
+            var sandbox = new ToolStripMenuItem("桌面沙盒 Sandbox");
+            var enabled = new ToolStripMenuItem("启用沙盒", null, (_, _) => _input.PostToggleSandbox());
+            sandbox.DropDownItems.Add(enabled);
+            var tools = new Dictionary<SandboxTool, ToolStripMenuItem>();
+            foreach (var tool in Enum.GetValues<SandboxTool>())
+            {
+                var option = new ToolStripMenuItem(SandboxBoard.Names[(int)tool], null, (_, _) => _input.PostSandboxTool(tool));
+                tools.Add(tool, option);
+                sandbox.DropDownItems.Add(option);
+            }
+            sandbox.DropDownItems.Add(new ToolStripSeparator());
+            var mark = new ToolStripMenuItem("定时取点", null, (_, _) => _input.PostTimedMark());
+            var undo = new ToolStripMenuItem("撤销", null, (_, _) => _input.PostUndo());
+            sandbox.DropDownItems.Add(mark);
+            sandbox.DropDownItems.Add(undo);
+            sandbox.DropDownItems.Add("清空沙盒", null, (_, _) => _input.PostClearSandbox());
+
             menu.Items.Add(toggleItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripLabel("手感预设 Presets"));
@@ -76,6 +94,8 @@ internal sealed class TrayHost : IDisposable
             menu.Items.Add(zeroGItem);
             menu.Items.Add(modeMenu);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(sandbox);
+            menu.Items.Add(orbitalsItem);
             menu.Items.Add(pinballToggleItem);
             menu.Items.Add(portalToggleItem);
             menu.Items.Add(wellToggleItem);
@@ -100,6 +120,16 @@ internal sealed class TrayHost : IDisposable
                 iceModeItem.Checked = snap.Kind == ModeKind.IceDrift;
                 springModeItem.Checked = snap.Kind == ModeKind.SpringCursor;
                 gravityModeItem.Checked = snap.Kind == ModeKind.GravityBounce;
+                var board = snap.Board;
+                sandbox.Text = $"桌面沙盒 {board.Pieces.Length}/{SandboxBoard.Limit} ({snap.PlaceKey ?? "定时取点"})";
+                enabled.Checked = board.Enabled;
+                foreach (var (tool, option) in tools) option.Checked = board.Tool == tool;
+                mark.Enabled = board.Pieces.Length < SandboxBoard.Limit;
+                mark.Text = snap.MarkPending ? "取消定时取点" : board.Start.HasValue ? "2 秒后取终点" : "2 秒后取起点";
+                undo.Text = board.Start.HasValue ? "取消起点" : "撤销上一个机关";
+                undo.Enabled = board.Start.HasValue || board.Pieces.Length > 0;
+                orbitalsItem.Text = $"卫星伴飞 Orbitals ({snap.OrbitalsHotkey ?? "托盘/面板"})";
+                orbitalsItem.Checked = snap.OrbitalsEnabled;
                 pinballToggleItem.Text = snap.WindowPinballHotkey is { } pinballKey
                     ? $"窗口弹珠台 Window Pinball ({pinballKey})"
                     : "窗口弹珠台 Window Pinball (托盘/面板)";
@@ -128,7 +158,7 @@ internal sealed class TrayHost : IDisposable
             icon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "CursorDrift v0.5.1 — F12 紧急退出",
+                Text = "CursorDrift v0.6.0 — F12 紧急退出",
                 ContextMenuStrip = menu,
                 Visible = true
             };

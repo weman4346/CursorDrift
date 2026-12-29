@@ -40,6 +40,7 @@ internal sealed class MotionTrace
     }
 
     internal static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+    internal volatile OrbitalFrame? Satellites;
     internal ModeKind Kind { get; }
     internal MonitorBounds Bounds { get; }
     internal Vector2 StartPosition { get; }
