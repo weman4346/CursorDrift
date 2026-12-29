@@ -8,15 +8,17 @@
 
 Fling your Windows cursor across the desktop, bounce off windows and fly through portals.
 
-**[下载 Windows x64 完整版 / Download](https://github.com/zqs534/CursorDrift/releases/latest/download/CursorDrift-win-x64.exe)** · [轻量版与校验文件 / Release assets](https://github.com/zqs534/CursorDrift/releases/latest)
+**[Windows x64 完整版 / Full](https://github.com/zqs534/CursorDrift/releases/latest/download/CursorDrift-win-x64.exe)** · [轻量版 / Lite (.NET 8 Desktop)](https://github.com/zqs534/CursorDrift/releases/latest/download/CursorDrift-win-x64-net8-lite.exe) · [SHA256SUMS.txt](https://github.com/zqs534/CursorDrift/releases/latest/download/SHA256SUMS.txt)
 
 > **紧急退出 / Emergency exit**　**F12** 或 / or **Ctrl + Alt + Esc**　·　**暂停 / Pause**　**Ctrl + Alt + 0**
 
-[![冰面漂移、橡皮筋牵引与重力弹珠 / Ice Drift, Spring Cursor and Gravity Bounce](docs/preview.gif)](https://github.com/zqs534/CursorDrift/releases/download/v0.2.0/CursorDrift-preview.mp4)
+![双向穿门、撞窗裂纹和击键推力对比 / Screen Portals, Glass Crack and Type Pulse on vs. off](docs/showcase.gif)
 
-三种模式由模拟输入驱动。点击动图下载 [MP4](https://github.com/zqs534/CursorDrift/releases/download/v0.2.0/CursorDrift-preview.mp4)。
+**12 秒模拟演示** · 看光标双向穿门，再用 0.2 倍速看它撞上窗口、迸出裂纹。最后两条轨道的初速度和摩擦力相同，只有下方光标受到模拟击键的推力。
 
-Simulated input drives the three modes shown above. Click the GIF for the MP4.
+**12-second simulation** · Travel through both portals, then watch window impacts at 0.2× speed. The last two cursors start with the same speed and friction. Only the lower one gets a push from simulated typing.
+
+[三种基础模式 / Original modes](docs/preview.gif) · [MP4](https://github.com/zqs534/CursorDrift/releases/download/v0.2.0/CursorDrift-preview.mp4) · [模拟源码 / Simulation source](tests/CursorDrift.Tests/Showcase.cs)
 
 ### Windows 10 / 11 x64
 

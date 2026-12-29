@@ -7,6 +7,11 @@ internal static class Program
     {
         try
         {
+            if (args is ["--showcase"] && Console.IsOutputRedirected)
+            {
+                Showcase.Write(Console.OpenStandardOutput());
+                return 0;
+            }
             if (args is ["--preview"] && Console.IsOutputRedirected)
             {
                 OverlayPreview.Write(Console.OpenStandardOutput());
