@@ -60,7 +60,8 @@ internal sealed class PhysicsEngine(
         internal readonly MouseDelta Input = new();
         internal readonly IPhysicsMode Mode = CreateMode(kind, position);
         internal readonly MotionTrace Trace = new(kind, bounds, position);
-        internal double LastPortalTime = double.NegativeInfinity;
+        internal long SeenPulse;
+        internal TypePulseCadence Cadence;
         internal volatile PhysicsFrame? Latest;
 
         private static IPhysicsMode CreateMode(ModeKind kind, Vector2 position)
@@ -85,8 +86,7 @@ internal sealed class PhysicsEngine(
     private PortalState _portals;
     private long _typePulseSequence;
     private volatile bool _typePulseEnabled;
-    private long _physicsSeenTypePulse;
-    private TypePulseCadence _physicsTypeCadence;
+    private double _lastPortalTime = double.NegativeInfinity;
     private PhysicsSettings _currentSettings = PhysicsSettings.Default;
     private PhysicsSettings _targetSettings = PhysicsSettings.Default;
     private long _heartbeat;
@@ -104,7 +104,10 @@ internal sealed class PhysicsEngine(
     internal PortalState Portals { get { lock (_stateGate) return _stopped ? default : _portals; } }
     internal long TypePulseSequence => Interlocked.Read(ref _typePulseSequence);
     internal void SetTypePulseEnabled(bool enabled) => _typePulseEnabled = enabled;
-    internal void RecordTypePulse() => Interlocked.Increment(ref _typePulseSequence);
+    internal void RecordTypePulse()
+    {
+        if (Active && _typePulseEnabled) Interlocked.Increment(ref _typePulseSequence);
+    }
     internal PhysicsSettings CurrentSettings { get { lock (_stateGate) return _currentSettings; } }
     internal PhysicsSettings TargetSettings { get { lock (_stateGate) return _targetSettings; } }
 
@@ -196,7 +199,7 @@ internal sealed class PhysicsEngine(
         if (_stopped) return;
         position = bounds.Clamp(position);
         _lastOutput = Pixels(position);
-        _session = new Session(kind, bounds, position);
+        _session = new Session(kind, bounds, position) { SeenPulse = TypePulseSequence };
     }
 
     internal void AddInput(int x, int y) => _session?.Input.Add(x, y);
@@ -237,22 +240,37 @@ internal sealed class PhysicsEngine(
         lock (_stateGate) portals = _portals;
 
         long seq = Interlocked.Read(ref _typePulseSequence);
-        int newPulses = seq > _physicsSeenTypePulse ? (int)Math.Min(seq - _physicsSeenTypePulse, 16) : 0;
-        _physicsSeenTypePulse = seq;
+        int newPulses = seq > session.SeenPulse ? (int)Math.Min(seq - session.SeenPulse, 16) : 0;
+        session.SeenPulse = seq;
         bool typePulseEnabled = _typePulseEnabled;
         if (!typePulseEnabled)
         {
-            _physicsTypeCadence.Reset();
+            session.Cadence.Reset();
             newPulses = 0;
         }
 
-        Action<WallImpact> impactHandler = onImpact is null
-            ? session.Trace.OnImpact
-            : hit =>
-            {
-                session.Trace.OnImpact(hit);
-                onImpact(hit);
-            };
+        // A reflected path is a polyline. Test each leg with its incoming velocity
+        // and discard any later impacts computed for the abandoned path.
+        Vector2 segmentStart = default, incoming = default;
+        double stepTime = 0;
+        bool crossed = false;
+        PortalTransitResult transit = default;
+        bool Cross(Vector2 end, Vector2 velocity)
+        {
+            if (!portals.IsPairActive || !PortalTransit.TryTeleport(segmentStart, end, velocity,
+                portals, session.Bounds, stepTime, ref _lastPortalTime, out transit, obstacles))
+                return false;
+            incoming = velocity;
+            crossed = true;
+            return true;
+        }
+        Action<WallImpact> impactHandler = hit =>
+        {
+            if (crossed || Cross(hit.Position, hit.Incoming)) return;
+            segmentStart = hit.Position;
+            session.Trace.OnImpact(hit);
+            onImpact?.Invoke(hit);
+        };
         float blendAlpha = 1f - MathF.Exp(-SettingsBlendRate * (float)FixedStepClock.Step);
         for (int i = 0; i < steps; i++)
         {
@@ -267,26 +285,24 @@ internal sealed class PhysicsEngine(
                 }
                 settings = _currentSettings;
             }
-            double stepTime = now - (steps - 1 - i) * FixedStepClock.Step;
+            stepTime = now - (steps - 1 - i) * FixedStepClock.Step;
             if (typePulseEnabled)
             {
                 int pulseNow = i == 0 ? newPulses : 0;
-                float pulseIntensity = _physicsTypeCadence.Step(pulseNow, (float)FixedStepClock.Step);
+                float pulseIntensity = session.Cadence.Step(pulseNow, (float)FixedStepClock.Step);
                 if (pulseNow > 0)
                 {
                     Vector2 nudge = TypePulseCadence.ComputeNudge(mode.Velocity, pulseNow, pulseIntensity);
                     if (nudge != Vector2.Zero) mode.ApplyImpulse(nudge);
                 }
             }
-            Vector2 stepBefore = mode.Position;
+            segmentStart = mode.Position;
+            crossed = false;
             session.Trace.BeginStep(stepTime);
             mode.Step(input, (float)FixedStepClock.Step, settings, session.Bounds,
                 impactHandler, obstacles, wells);
-            if (portals.IsPairActive &&
-                PortalTransit.TryTeleport(stepBefore, mode.Position, mode.Velocity, portals, session.Bounds,
-                    stepTime, ref session.LastPortalTime, out var transit))
+            if (crossed || Cross(mode.Position, mode.Velocity))
             {
-                Vector2 incoming = mode.Velocity;
                 mode.Teleport(transit.ExitPosition, transit.ExitVelocity);
                 session.Trace.OnTeleport(transit.EntryContact, transit.ExitPosition, transit.EntryKind,
                     incoming, transit.ExitVelocity, mode.Anchor);

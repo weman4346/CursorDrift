@@ -109,7 +109,8 @@ internal sealed class EffectScene
         if (source != _source)
         {
             _source = source;
-            _segments = _particles = _edgeCount = _orbitCueCount = _portalRippleCount = _crackCount = _typeRingCount = 0;
+            _segments = _particles = _edgeCount = _orbitCueCount = _portalRippleCount = _typeRingCount = 0;
+            TruncateCracks(0);
             _hasActiveCombo = false;
             _combo.Reset();
             _orbit.Reset();
@@ -125,7 +126,8 @@ internal sealed class EffectScene
             _wells = [];
             _portals = default;
             _hasActiveCombo = false;
-            _orbitCueCount = _portalRippleCount = _crackCount = _typeRingCount = 0;
+            _orbitCueCount = _portalRippleCount = _typeRingCount = 0;
+            TruncateCracks(0);
             _combo.Reset();
             _orbit.Reset();
             _typeCadence.Reset();
@@ -135,7 +137,7 @@ internal sealed class EffectScene
         _wells = wells ?? [];
         _portals = portals;
         if (_wells.Length == 0) _orbit.Reset();
-        if (!_glassCrackEnabled) _crackCount = 0;
+        if (!_glassCrackEnabled) TruncateCracks(0);
         if (!_typePulseEnabled)
         {
             _typeCadence.Reset();
@@ -166,7 +168,7 @@ internal sealed class EffectScene
         alive = 0;
         foreach (ref readonly var crack in _cracks.AsSpan(0, _crackCount))
             if (now - crack.Birth < crack.Lifetime) _cracks[alive++] = crack;
-        _crackCount = alive;
+        TruncateCracks(alive);
         alive = 0;
         foreach (ref readonly var ring in _typeRings.AsSpan(0, _typeRingCount))
             if (now - ring.Birth < ring.Lifetime) _typeRings[alive++] = ring;
@@ -283,5 +285,11 @@ internal sealed class EffectScene
         if (discard <= 0) return;
         length -= discard;
         Array.Copy(items, discard, items, 0, length);
+    }
+
+    private void TruncateCracks(int alive)
+    {
+        if (alive < _crackCount) Array.Clear(_cracks, alive, _crackCount - alive);
+        _crackCount = alive;
     }
 }

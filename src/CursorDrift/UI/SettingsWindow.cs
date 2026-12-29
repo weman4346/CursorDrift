@@ -49,7 +49,7 @@ internal sealed class SettingsWindow : Window
         var dangerBg = BrushOf(0x3a1d24);
         var dangerFg = BrushOf(0xff8e9e);
 
-        Title = "CursorDrift v0.5.0";
+        Title = "CursorDrift v0.5.1";
         Width = 384;
         Height = 690;
         ResizeMode = ResizeMode.NoResize;
@@ -72,7 +72,7 @@ internal sealed class SettingsWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "v0.5.0 · 物理光标控制",
+            Text = "v0.5.1 · 物理光标控制",
             FontSize = 11.5,
             Foreground = muted,
             Margin = new Thickness(0, 2, 0, 0)

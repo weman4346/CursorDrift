@@ -128,7 +128,7 @@ internal sealed class TrayHost : IDisposable
             icon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "CursorDrift v0.5.0 — F12 紧急退出",
+                Text = "CursorDrift v0.5.1 — F12 紧急退出",
                 ContextMenuStrip = menu,
                 Visible = true
             };

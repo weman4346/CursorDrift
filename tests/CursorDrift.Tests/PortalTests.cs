@@ -15,6 +15,8 @@ internal static class PortalTests
     public static void Run()
     {
         HighSpeedSegmentIntersection();
+        EdgeAndWindowExits();
+        ReflectedPathAndSessionCooldown();
         BidirectionalEnergyAndClamping();
         CooldownAndStationaryGuard();
         GravityBounceInfiniteFallLoop();
@@ -37,6 +39,63 @@ internal static class PortalTests
         bool inside = PortalTransit.SegmentIntersectsCircle(
             new(255, 305), new(280, 305), center, PortalTransit.DefaultRadius, out float tInside);
         Check.True(inside && tInside == 0f, "Segment starting inside portal hits at t=0");
+    }
+
+    private static void EdgeAndWindowExits()
+    {
+        Check.True(!PortalTransit.SegmentIntersectsCircle(new(-1e6f, 45), new(1e6f, 45),
+            Vector2.Zero, 44, out _), "Long near miss is not a tangent");
+        Check.True(PortalTransit.SegmentIntersectsCircle(new(-1e6f, 44), new(1e6f, 44),
+            Vector2.Zero, 44, out _), "Long tangent still hits");
+
+        var bounds = new MonitorBounds(new MonitorRect(-800, -600, 0, 0), new MonitorRect(0, 0, 800, 600));
+        var pair = new PortalState(new PortalNode(new(200, 300), PortalKind.Blue, 0),
+            new PortalNode(new(-1, -600), PortalKind.Orange, 0));
+        double last = double.NegativeInfinity;
+        Check.True(PortalTransit.TryTeleport(new(120, 300), new(260, 300), new(float.MaxValue, 0),
+            pair, bounds, 1, ref last, out var hit) && hit.ExitPosition == bounds.Clamp(hit.ExitPosition) &&
+            Vector2.Distance(hit.ExitPosition, new(-1, -600)) > 44 && float.IsFinite(hit.ExitVelocity.Length()),
+            "Upper-left corner clears the exit at extreme speed");
+        Check.True(!PortalTransit.TryTeleport(new(120, 300), new(260, 300), new(900, 0),
+            pair, bounds, 0.99, ref last, out _), "Out-of-order step cannot bypass cooldown");
+        pair = pair with { Orange = new PortalNode(new(500, 300), PortalKind.Orange, 0) };
+        var wall = new WindowRect(490, 200, 700, 400);
+        Check.True(PortalTransit.TryTeleport(new(120, 300), new(260, 300), new(900, 0),
+            pair, bounds, 1.1, ref last, out hit, [wall]) && !wall.ContainsInterior(hit.ExitPosition),
+            "Partially buried exit uses an open side at 100 ms");
+        Check.True(!PortalTransit.TryTeleport(new(120, 300), new(260, 300), new(900, 0),
+            pair, bounds, 2, ref last, out _, [new(400, 200, 700, 400)]) && last == 1.1,
+            "Fully buried exit cancels without arming cooldown");
+        int events = 0;
+        var engine = new PhysicsEngine(() => { }, readObstacles: () => [new(400, 200, 700, 400)],
+            onPortal: _ => events++);
+        engine.Activate(ModeKind.IceDrift, Box, new(140, 300));
+        engine.CyclePortal(new(200, 300));
+        engine.CyclePortal(new(500, 300));
+        engine.AddInput(600, 0);
+        engine.Advance(1, 2);
+        Check.True(events == 0 && engine.Latest!.Position.X is > 156 and < 200,
+            "Pinball snapshot reaches the portal solver and preserves normal travel");
+    }
+
+    private static void ReflectedPathAndSessionCooldown()
+    {
+        int impacts = 0, events = 0;
+        var engine = new PhysicsEngine(() => { }, _ => impacts++, onPortal: _ => events++);
+        engine.SetTargetSettings(new PhysicsSettings(0, 1, 220), true);
+        engine.CyclePortal(new(1279, 300), 0, 24);
+        engine.CyclePortal(new(500, 300), 0);
+        foreach (double time in new[] { 1.0, 1.099, 1.101 })
+        {
+            engine.Activate(ModeKind.IceDrift, Box, new(1249, 300));
+            engine.AddInput(900, 0);
+            engine.Advance(1, time);
+            if (time == 1) Check.True(events == 1 && impacts == 0 && engine.Latest!.Velocity.X > 0,
+                "Crossing before rebound replaces the later impact");
+            if (time == 1.099) Check.True(events == 1 && impacts == 1, "Resume respects cooldown");
+            engine.Pause();
+        }
+        Check.True(events == 2, "Transit resumes after cooldown");
     }
 
     private static void BidirectionalEnergyAndClamping()

@@ -56,30 +56,19 @@ internal static class PortalTransit
         if (!IsFinite(from) || !IsFinite(to) || !IsFinite(center) || !float.IsFinite(radius) || radius <= 0f)
             return false;
 
-        float rSq = radius * radius;
-        Vector2 f = from - center;
-        if (f.LengthSquared() <= rSq)
-        {
-            tHit = 0f;
-            return true;
-        }
-
-        Vector2 d = to - from;
-        float a = d.LengthSquared();
-        if (a <= 1e-8f) return false;
-
-        float b = 2f * Vector2.Dot(f, d);
-        float c = f.LengthSquared() - rSq;
-        float disc = b * b - 4f * a * c;
-        if (disc < 0f) return false;
-
-        float sqrtDisc = MathF.Sqrt(disc);
-        float inv2a = 0.5f / a;
-        float t0 = (-b - sqrtDisc) * inv2a;
-        float t1 = (-b + sqrtDisc) * inv2a;
-        if (t1 < 0f || t0 > 1f) return false;
-
-        tHit = Math.Clamp(t0, 0f, 1f);
+        // Compute perpendicular distance first, avoiding cancellation in b² - 4ac.
+        double x = (double)center.X - from.X, y = (double)center.Y - from.Y;
+        double dx = (double)to.X - from.X, dy = (double)to.Y - from.Y;
+        double r2 = (double)radius * radius;
+        if (x * x + y * y <= r2) return true;
+        double length2 = dx * dx + dy * dy;
+        if (length2 == 0) return false;
+        double cross = x * dy - y * dx;
+        double chord2 = r2 - cross * cross / length2;
+        if (chord2 < 0) return false;
+        double t = (x * dx + y * dy - Math.Sqrt(chord2 * length2)) / length2;
+        if (t < 0 || t > 1) return false;
+        tHit = (float)t;
         return true;
     }
 
@@ -91,12 +80,13 @@ internal static class PortalTransit
         MonitorBounds bounds,
         double now,
         ref double lastTeleportTime,
-        out PortalTransitResult result)
+        out PortalTransitResult result,
+        ReadOnlySpan<WindowRect> obstacles = default)
     {
         result = default;
         if (!portals.IsPairActive || !IsFinite(from) || !IsFinite(to) || !IsFinite(velocity) || !double.IsFinite(now))
             return false;
-        if (now >= lastTeleportTime && now - lastTeleportTime < CooldownSeconds)
+        if (now < lastTeleportTime + CooldownSeconds)
             return false;
 
         float radius = float.IsFinite(portals.Radius)
@@ -105,7 +95,10 @@ internal static class PortalTransit
 
         var blue = portals.Blue!.Value;
         var orange = portals.Orange!.Value;
-        float speedSq = velocity.LengthSquared();
+        if (!IsFinite(blue.Position) || !IsFinite(orange.Position) ||
+            bounds.Clamp(blue.Position) != blue.Position || bounds.Clamp(orange.Position) != orange.Position)
+            return false;
+        double speedSq = (double)velocity.X * velocity.X + (double)velocity.Y * velocity.Y;
         bool slow = speedSq < MinTriggerSpeed * MinTriggerSpeed;
 
         bool hitBlue = SegmentIntersectsCircle(from, to, blue.Position, radius, out float tBlue) &&
@@ -138,20 +131,56 @@ internal static class PortalTransit
 
         Vector2 dir;
         if (speedSq > 1e-4f)
-            dir = velocity / MathF.Sqrt(speedSq);
+            dir = velocity * (float)(1 / Math.Sqrt(speedSq));
         else if (Vector2.DistanceSquared(from, to) > 1e-6f)
             dir = Vector2.Normalize(to - from);
         else
             dir = Vector2.UnitY;
 
-        float exitSpeed = MathF.Min(MathF.Sqrt(speedSq), MaxExitSpeed);
+        float exitSpeed = (float)Math.Min(Math.Sqrt(speedSq), MaxExitSpeed);
+        float clearance = radius + ExitClearance;
+        Vector2 preferred = exitNode.Position + dir * clearance;
+        Vector2 exitPosition = bounds.Clamp(preferred);
+        if (!Clear(exitPosition, entryNode.Position, exitNode.Position, radius, obstacles))
+        {
+            // Slide along a clipped edge, then sample a bounded set of alternative
+            // directions. A completely buried portal must not jump through a window.
+            Vector2 tangent = new(-dir.Y, dir.X);
+            bool found = false;
+            int first = exitPosition == preferred ? 2 : 0;
+            for (int i = first; i < 18; i++)
+            {
+                float angle = (i - 2) * MathF.Tau / 16;
+                Vector2 candidate = i < 2
+                    ? exitPosition + tangent * (i == 0 ? clearance : -clearance)
+                    : exitNode.Position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * clearance;
+                candidate = bounds.Clamp(candidate);
+                if (!Clear(candidate, entryNode.Position, exitNode.Position, radius, obstacles)) continue;
+                dir = i < 2 ? (i == 0 ? tangent : -tangent) : Vector2.Normalize(candidate - exitNode.Position);
+                exitPosition = candidate;
+                found = true;
+                break;
+            }
+            if (!found) return false;
+        }
         Vector2 exitVelocity = dir * exitSpeed;
-        Vector2 rawExit = exitNode.Position + dir * (radius + ExitClearance);
-        Vector2 exitPosition = bounds.Clamp(rawExit);
         Vector2 entryContact = Vector2.Lerp(from, to, bestT);
 
         lastTeleportTime = now;
         result = new PortalTransitResult(entryContact, exitPosition, exitVelocity, entryNode.Kind);
+        return true;
+    }
+
+    private static bool Clear(Vector2 point, Vector2 entry, Vector2 exit, float radius,
+        ReadOnlySpan<WindowRect> obstacles)
+    {
+        Vector2 pixel = new(MathF.Round(point.X), MathF.Round(point.Y));
+        if (Vector2.DistanceSquared(point, exit) <= radius * radius ||
+            Vector2.DistanceSquared(point, entry) <= radius * radius ||
+            Vector2.DistanceSquared(pixel, exit) <= radius * radius ||
+            Vector2.DistanceSquared(pixel, entry) <= radius * radius) return false;
+        foreach (var window in obstacles)
+            if (window.ContainsInterior(point) || window.ContainsInterior(pixel)) return false;
         return true;
     }
 

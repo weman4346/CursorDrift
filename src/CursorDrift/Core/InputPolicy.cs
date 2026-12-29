@@ -16,7 +16,7 @@ internal static class InputPolicy
     internal static bool IsTypePulseKey(int code, nint message, int vkCode, uint flags) =>
         code == 0 && message == WM_KEYDOWN &&
         (flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) == 0 &&
-        vkCode != VK_F12 &&
+        vkCode != VK_F12 && vkCode != VK_ESCAPE &&
         !IsModifierKey(vkCode);
 
     private static bool IsModifierKey(int vkCode) => vkCode is

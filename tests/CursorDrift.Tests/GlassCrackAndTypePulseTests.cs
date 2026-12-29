@@ -16,6 +16,8 @@ internal static class GlassCrackAndTypePulseTests
     {
         GlassCrackThresholdAndGeometry();
         GlassCrackEvictionAndRender();
+        CrackStressAndRelease();
+        PulseHotPath();
         TypePulseCadenceAndNudge();
         TypePulseOverlayAndKeyFilter();
     }
@@ -87,6 +89,68 @@ internal static class GlassCrackAndTypePulseTests
         // Expire after max lifetime.
         scene.Update(trace, 2.2 + GlassCrackGenerator.MaxLifetime + 0.1, glassCrackEnabled: true);
         Check.True(scene.GlassCracks.IsEmpty, "All glass cracks heal and disappear after MaxLifetime");
+    }
+
+    private static void CrackStressAndRelease()
+    {
+        var scene = new EffectScene(5);
+        var trace = new MotionTrace(ModeKind.IceDrift, Box, new(399, 120));
+        var visual = new DrawingVisual();
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        for (int pass = 0; pass < 3; pass++)
+        {
+            int gen0 = GC.CollectionCount(0);
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            var weak = Burst(scene, trace, visual, pass * 10);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            int collections = GC.CollectionCount(0) - gen0;
+            scene.Update(pass == 2 ? null : trace, pass * 10 + (pass == 0 ? 6 : 3), glassCrackEnabled: pass != 1);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Check.True(scene.GlassCracks.IsEmpty && weak.All(w => !w.IsAlive),
+                "Expired, disabled and detached cracks become collectible");
+            process.Refresh();
+            Console.WriteLine($"Crack batch {pass + 1}: {process.HandleCount} handles, {allocated} bytes, {collections} Gen0 collections during burst");
+        }
+        GC.KeepAlive(scene);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference[] Burst(EffectScene scene, MotionTrace trace, DrawingVisual visual, double start)
+    {
+        var hit = new WallImpact(new(399, 120), -Vector2.UnitX, new(5600, 0));
+        for (int frame = 0; frame < 180; frame++)
+        {
+            double time = start + frame / 60.0;
+            trace.BeginStep(time);
+            for (int i = 0; i < 12; i++) trace.OnImpact(hit);
+            scene.Update(trace, time, glassCrackEnabled: true);
+            Check.True(scene.GlassCracks.Length == 8, "Burst pool remains bounded");
+            using var dc = visual.RenderOpen();
+            EffectPainter.Draw(dc, scene, time);
+        }
+        return scene.GlassCracks.ToArray().Select(c => new WeakReference(c)).ToArray();
+    }
+
+    private static void PulseHotPath()
+    {
+        Check.True(!InputPolicy.IsTypePulseKey(0, WM_KEYDOWN, VK_ESCAPE, 0), "Escape excluded");
+        var engine = new PhysicsEngine(() => { });
+        engine.SetTypePulseEnabled(true);
+        engine.Activate(ModeKind.IceDrift, Box, new(200, 120));
+        engine.RecordTypePulse();
+        long bytes = GC.GetAllocatedBytesForCurrentThread();
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        const int count = 100000;
+        for (int i = 0; i < count; i++)
+            if (InputPolicy.IsTypePulseKey(0, WM_KEYDOWN, 'A', 0)) engine.RecordTypePulse();
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        Check.True(GC.GetAllocatedBytesForCurrentThread() == bytes, "Pulse path allocates nothing");
+        Console.WriteLine($"Synthetic pulse filter + increment: {elapsed.TotalNanoseconds / count:F1} ns average");
+        engine.Pause();
+        engine.RecordTypePulse();
+        Check.True(engine.TypePulseSequence == count + 1, "Paused keydowns are discarded");
     }
 
     private static void TypePulseCadenceAndNudge()

@@ -88,6 +88,19 @@ internal static class UserConfigTests
                 safe.GetModeSettings(ModeKind.IceDrift) == PhysicsSettings.Default,
                 "Corrupt JSON falls back safely without throwing");
 
+            File.WriteAllText(corrupt, """
+                {"ActiveMode":"SpringCursor","audiomuted":true,"GlassCrackEnabled":null,
+                 "TypePulseEnabled":"true","WellPolarity":"invalid",
+                 "ModeSettings":{"IceDrift":{"Friction":3,"Elasticity":"bad"},"unknown":42}}
+                """);
+            var repaired = corruptStore.Load();
+            var ice = repaired.GetModeSettings(ModeKind.IceDrift);
+            Check.True(repaired.ActiveMode == ModeKind.SpringCursor && repaired.AudioMuted &&
+                repaired.GlassCrackEnabled && !repaired.TypePulseEnabled &&
+                repaired.WellPolarity == WellPolarity.BlackHole && ice.Friction == 3 &&
+                ice.Elasticity == PhysicsSettings.Default.Elasticity &&
+                ice.Stiffness == PhysicsSettings.Default.Stiffness, "Only invalid fields fall back");
+
             string empty = TempFile(dir, "empty.json");
             File.WriteAllText(empty, "null");
             using var emptyStore = new UserConfigStore(empty);

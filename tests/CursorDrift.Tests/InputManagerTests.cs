@@ -24,11 +24,23 @@ internal static class InputManagerTests
         foreach (var scenario in Enum.GetValues<Scenario>())
         {
             using var devices = new FakeDevices(scenario);
-            var app = new InputManager(devices);
+            using var store = scenario is Scenario.F12 or Scenario.Backup
+                ? new UserConfigStore(System.IO.Path.GetTempFileName()) : null;
+            store?.SaveAtomic(new UserConfig { TypePulseEnabled = true });
+            var app = new InputManager(devices, configStore: store);
+            if (store is not null) Check.True(app.TypePulseEnabled, "Brake tested with pulse enabled");
             Exception? failure = null;
             try { app.Run(); }
             catch (Exception error) { failure = error; }
-            finally { app.Stop(); }
+            finally
+            {
+                app.Stop();
+                if (store is not null)
+                {
+                    store.Dispose();
+                    System.IO.File.Delete(store.FilePath);
+                }
+            }
 
             string? expected = scenario switch
             {
@@ -43,11 +55,15 @@ internal static class InputManagerTests
             Check.True(expected is null ? failure is null : failure?.Message.Contains(expected) == true,
                 $"{scenario}: expected {expected ?? "success"}, got {failure}");
             devices.Verify();
+            if (scenario == Scenario.F12)
+                Check.True(app.TypePulseSequence == FakeDevices.PulseCount,
+                    "Only synthetic ordinary presses counted before F12");
         }
     }
 
     private sealed class FakeDevices(Scenario scenario) : IInputDevices, IDisposable
     {
+        internal const int PulseCount = 4096;
         private readonly Stopwatch _watch = Stopwatch.StartNew();
         private readonly ConcurrentDictionary<nint, HookProc> _hooks = new();
         private readonly Dictionary<(int Key, uint Mods), int> _shortcuts = new();
@@ -174,8 +190,20 @@ internal static class InputManagerTests
                 _blockedMove = _hooks[WH_MOUSE_LL](0, WM_MOUSEMOVE, data) == 1;
                 if (scenario == Scenario.F12)
                 {
+                    var keyboard = _hooks[WH_KEYBOARD_LL];
+                    Marshal.StructureToPtr(new KbdHookData { VkCode = 'A' }, data, false);
+                    var durations = new long[PulseCount];
+                    for (int i = 0; i < durations.Length; i++)
+                    {
+                        long start = Stopwatch.GetTimestamp();
+                        keyboard(0, WM_KEYDOWN, data);
+                        durations[i] = Stopwatch.GetTimestamp() - start;
+                    }
+                    Array.Sort(durations);
+                    double us = 1e6 / Stopwatch.Frequency;
+                    Console.WriteLine($"Synthetic keyboard callback: p99 {durations[PulseCount * 99 / 100] * us:F2} us, max {durations[^1] * us:F2} us");
                     Marshal.WriteInt32(data, VK_F12);
-                    _braked = _hooks[WH_KEYBOARD_LL](0, WM_KEYDOWN, data) == 1;
+                    _braked = keyboard(0, WM_KEYDOWN, data) == 1;
                     return false;
                 }
                 packet.Header.Device = 1;

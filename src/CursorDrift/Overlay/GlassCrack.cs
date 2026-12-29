@@ -68,8 +68,11 @@ internal static class GlassCrackGenerator
         bool corner = MathF.Abs(axis.X) > 0.1f && MathF.Abs(axis.Y) > 0.1f;
         float spread = corner ? 0.72f : 1.36f;
 
-        var segments = new List<CrackSegment>(primaryCount * 3 + secondaryCount * 2);
-        var forkAnchors = new List<(Vector2 Point, Vector2 Direction, float NormT)>(primaryCount);
+        // At most three segments and two possible forks per primary branch.
+        Span<CrackSegment> segments = stackalloc CrackSegment[MaxBranches * 3];
+        Span<(Vector2 Point, Vector2 Direction, float NormT)> forkAnchors =
+            stackalloc (Vector2, Vector2, float)[MaxBranches * 2];
+        int segmentCount = 0, anchorCount = 0;
 
         for (int b = 0; b < primaryCount; b++)
         {
@@ -88,20 +91,20 @@ internal static class GlassCrackGenerator
                 Vector2 dir = axis * MathF.Cos(curAngle) + tangent * MathF.Sin(curAngle);
                 float segLen = radius * (targetNorm - prevNorm);
                 Vector2 next = prev + dir * segLen;
-                segments.Add(new CrackSegment(prev, next, prevNorm, targetNorm, IsPrimary: true));
+                segments[segmentCount++] = new CrackSegment(prev, next, prevNorm, targetNorm, IsPrimary: true);
                 if (s == 1 || (s == 2 && steps == 3))
-                    forkAnchors.Add((next, dir, targetNorm));
+                    forkAnchors[anchorCount++] = (next, dir, targetNorm);
                 prev = next;
                 prevNorm = targetNorm;
             }
         }
 
         int spawnedSecondary = 0;
-        for (int f = 0; f < secondaryCount && forkAnchors.Count > 0; f++)
+        for (int f = 0; f < secondaryCount && anchorCount > 0; f++)
         {
-            int anchorIdx = random.Next(forkAnchors.Count);
+            int anchorIdx = random.Next(anchorCount);
             var (point, baseDir, normStart) = forkAnchors[anchorIdx];
-            forkAnchors.RemoveAt(anchorIdx);
+            forkAnchors[anchorIdx] = forkAnchors[--anchorCount];
 
             float side = random.Next(2) == 0 ? 1f : -1f;
             float turn = side * (0.48f + random.NextSingle() * 0.44f);
@@ -114,12 +117,12 @@ internal static class GlassCrackGenerator
             float normMid = normStart + (normEnd - normStart) * 0.55f;
             Vector2 end = mid + forkDir * (forkLen * 0.45f) + new Vector2(-forkDir.Y, forkDir.X) * (side * 3.5f);
 
-            segments.Add(new CrackSegment(point, mid, normStart, normMid, IsPrimary: false));
-            segments.Add(new CrackSegment(mid, end, normMid, normEnd, IsPrimary: false));
+            segments[segmentCount++] = new CrackSegment(point, mid, normStart, normMid, IsPrimary: false);
+            segments[segmentCount++] = new CrackSegment(mid, end, normMid, normEnd, IsPrimary: false);
             spawnedSecondary++;
         }
 
         return new GlassCrack(birth, origin, axis, radius, lifetime,
-            Math.Min(MaxBranches, primaryCount + spawnedSecondary), segments.ToArray());
+            Math.Min(MaxBranches, primaryCount + spawnedSecondary), segments[..segmentCount].ToArray());
     }
 }

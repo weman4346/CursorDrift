@@ -127,13 +127,53 @@ internal sealed class UserConfigStore : IDisposable
         {
             if (!File.Exists(_path)) return UserConfig.CreateDefault();
             string json = File.ReadAllText(_path, Encoding.UTF8);
-            var parsed = JsonSerializer.Deserialize<UserConfig>(json, JsonOptions);
-            return parsed is null ? UserConfig.CreateDefault() : parsed.Normalize();
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions
+            {
+                AllowTrailingCommas = true,
+                CommentHandling = JsonCommentHandling.Skip
+            });
+            var root = document.RootElement;
+            var config = UserConfig.CreateDefault();
+            config.ActiveMode = Read(root, nameof(config.ActiveMode), config.ActiveMode);
+            config.ActivePreset = Read(root, nameof(config.ActivePreset), config.ActivePreset);
+            config.WindowPinball = Read(root, nameof(config.WindowPinball), config.WindowPinball);
+            config.AudioMuted = Read(root, nameof(config.AudioMuted), config.AudioMuted);
+            config.WellPolarity = Read(root, nameof(config.WellPolarity), config.WellPolarity);
+            config.HudFeedbackEnabled = Read(root, nameof(config.HudFeedbackEnabled), config.HudFeedbackEnabled);
+            config.GlassCrackEnabled = Read(root, nameof(config.GlassCrackEnabled), config.GlassCrackEnabled);
+            config.TypePulseEnabled = Read(root, nameof(config.TypePulseEnabled), config.TypePulseEnabled);
+
+            var modes = Read(root, nameof(config.ModeSettings), default(JsonElement));
+            if (modes.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var item in modes.EnumerateObject())
+                {
+                    if (!Enum.TryParse<ModeKind>(item.Name, true, out var kind) ||
+                        !config.ModeSettings.TryGetValue(kind, out var defaults)) continue;
+                    config.ModeSettings[kind] = new ModeSettingsRecord(
+                        Read(item.Value, nameof(defaults.Friction), defaults.Friction),
+                        Read(item.Value, nameof(defaults.Elasticity), defaults.Elasticity),
+                        Read(item.Value, nameof(defaults.Stiffness), defaults.Stiffness));
+                }
+            }
+            return config.Normalize();
         }
         catch
         {
             return UserConfig.CreateDefault();
         }
+    }
+
+    // Preserve unrelated preferences when one field has the wrong type.
+    private static T Read<T>(JsonElement parent, string name, T fallback)
+    {
+        if (parent.ValueKind != JsonValueKind.Object) return fallback;
+        JsonElement value = default;
+        foreach (var property in parent.EnumerateObject())
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) value = property.Value;
+        if (value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return fallback;
+        try { return value.Deserialize<T>(JsonOptions) ?? fallback; }
+        catch (JsonException) { return fallback; }
     }
 
     internal void SaveAtomic(UserConfig config)

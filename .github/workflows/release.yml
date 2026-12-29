@@ -29,29 +29,51 @@ jobs:
       - name: Publish single-file win-x64
         run: dotnet publish src/CursorDrift/CursorDrift.csproj -c Release -p:PublishProfile=win-x64 -o artifacts/publish/win-x64
 
-      - name: Stage release artifacts and checksums
+      - name: Publish framework-dependent single-file win-x64
+        run: dotnet publish src/CursorDrift/CursorDrift.csproj -c Release -p:PublishProfile=win-x64 --no-self-contained -p:EnableCompressionInSingleFile=false -o artifacts/publish/lite
+
+      - name: Stage and verify both downloads
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts/release | Out-Null
-          Copy-Item -Force artifacts/publish/win-x64/CursorDrift.exe artifacts/release/CursorDrift-win-x64.exe
-          Copy-Item -Force LICENSE artifacts/release/LICENSE.txt
+          $dir = 'artifacts/release'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item artifacts/publish/win-x64/CursorDrift.exe "$dir/CursorDrift-win-x64.exe"
+          Copy-Item artifacts/publish/lite/CursorDrift.exe "$dir/CursorDrift-win-x64-net8-lite.exe"
+          Copy-Item LICENSE "$dir/LICENSE.txt"
+          $sums = foreach ($file in 'CursorDrift-win-x64.exe', 'CursorDrift-win-x64-net8-lite.exe', 'LICENSE.txt') {
+            if ($file.EndsWith('.exe')) {
+              $p = Start-Process "$dir/$file" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "$file self-check failed ($($p.ExitCode))" }
+            }
+            $hash = (Get-FileHash "$dir/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          $sums | Set-Content "$dir/SHA256SUMS.txt" -Encoding utf8NoBOM
 
-          $p = Start-Process .\artifacts\release\CursorDrift-win-x64.exe -ArgumentList '--check' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Published binary self-check failed with exit code $($p.ExitCode)" }
-
-          $hExe = (Get-FileHash artifacts/release/CursorDrift-win-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          $hLic = (Get-FileHash artifacts/release/LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant()
-          $sums = "$hExe  CursorDrift-win-x64.exe`n$hLic  LICENSE.txt`n"
-          [System.IO.File]::WriteAllText((Join-Path $PWD "artifacts/release/SHA256SUMS.txt"), $sums, (New-Object System.Text.UTF8Encoding($false)))
+      - name: Extract release notes
+        shell: pwsh
+        run: |
+          $tag = [regex]::Escape($env:GITHUB_REF_NAME)
+          $notes = ''
+          if (Test-Path CHANGELOG.md) {
+            $log = Get-Content CHANGELOG.md -Raw -Encoding utf8
+            $pattern = "(?ms)^##[ \t]+\[$tag\][^\r\n]*\r?\n(?<body>.*?)(?=^##[ \t]|^\[[^\]]+\]: |\z)"
+            $notes = [regex]::Match($log, $pattern).Groups['body'].Value.Trim()
+          }
+          Set-Content artifacts/notes.md -Value $notes -Encoding utf8NoBOM
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
+          $options = @('--generate-notes')
+          if ((Get-Content artifacts/notes.md -Raw).Trim()) {
+            $options = @('--notes-file', 'artifacts/notes.md')
+          }
           gh release create "$env:GITHUB_REF_NAME" `
             artifacts/release/CursorDrift-win-x64.exe `
+            artifacts/release/CursorDrift-win-x64-net8-lite.exe `
             artifacts/release/LICENSE.txt `
             artifacts/release/SHA256SUMS.txt `
-            --title "CursorDrift $env:GITHUB_REF_NAME" `
-            --generate-notes
+            --verify-tag --title "CursorDrift $env:GITHUB_REF_NAME" @options
